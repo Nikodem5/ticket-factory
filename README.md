@@ -51,7 +51,7 @@ cd ticket-factory
 npm run install:factory
 ```
 
-This links the skill into `~/.agents/skills` (Pi, Gemini) and `~/.claude/skills` (Claude Code). Keep the cloned folder, because the links point to it. To remove the factory, delete the `factory` link in both places.
+This links the skill into `~/.agents/skills` (Pi), `~/.gemini/config/skills` (Gemini) and `~/.claude/skills` (Claude Code). Keep the cloned folder, because the links point to it. To remove the factory, delete the `factory` link in all three places.
 
 ## Models
 

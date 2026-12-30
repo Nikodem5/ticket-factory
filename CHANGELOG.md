@@ -9,6 +9,10 @@ Changes that users will notice. The format follows [Keep a Changelog](https://ke
 - `/factory`: plan a feature with an agent, then let others write tests, build and review it
 - Glossary of the words this project uses
 
+### Fixed
+
+- `/factory` works in Gemini: the installer now links the skill into the folder that Gemini reads
+
 ### Changed
 
 - Moved here from [pi-toolbelt](https://github.com/Nikodem5/pi-toolbelt), where the first version was built
