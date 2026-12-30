@@ -1,0 +1,14 @@
+# Changelog
+
+Changes that users will notice. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## Unreleased
+
+### Added
+
+- `/factory`: plan a feature with an agent, then let others write tests, build and review it
+- Glossary of the words this project uses
+
+### Changed
+
+- Moved here from [pi-toolbelt](https://github.com/Nikodem5/pi-toolbelt), where the first version was built

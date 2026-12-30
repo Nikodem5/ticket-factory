@@ -1,0 +1,25 @@
+name: Bug report
+description: Something doesn't work as documented
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened, and what did you expect?
+      description: Remove keys, private prompts and code before pasting output.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Versions
+      description: Factory commit, T3 Code, Node.js and operating system
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Role and model
+      placeholder: coder, deepseek/deepseek-flash

@@ -1,0 +1,526 @@
+/** Decides every step of a factory run. Agents start and do the jobs it hands out. See docs/design.md. */
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { git, matches, pickTarget, planProblems, Problem, readModels, Run, sh, tail, tool, type Job, type State, type Ticket } from "./run.ts";
+
+const MAX_FIX_ROUNDS = 2;
+const MAX_FAILURES = 2;
+const MAX_CODERS = 3;
+
+const SCRIPT = realpathSync(fileURLToPath(import.meta.url)).replaceAll("\\", "/");
+const skill = (name: string) => resolve(dirname(SCRIPT), "..", "..", name, "SKILL.md").replaceAll("\\", "/");
+const command = (...args: string[]) => `node "${SCRIPT}" ${args.join(" ")}`;
+const fence = (text: string) => `\`\`\`\n${text}\n\`\`\``;
+const list = (items: string[]) => items.map((item) => `- \`${item}\``).join("\n");
+const testCommand = (state: State, files: string[]) => state.plan.test.replace("{files}", files.map((f) => `"${f}"`).join(" "));
+
+function find<T>(item: T | undefined, what: string): T {
+  if (item === undefined) throw new Problem(`${what} doesn't exist in this run.`);
+  return item;
+}
+const ticketOf = (state: State, key: string | undefined) => find(state.tickets.find((t) => t.key === key), `Ticket "${key}"`);
+const jobOf = (state: State, id: string | undefined) => find(state.jobs.find((j) => j.id === id), `Job "${id}"`);
+
+// ---------------------------------------------------------------- planning
+
+function create(name: string) {
+  const { run } = Run.forProject(process.cwd(), name);
+  if (existsSync(run.dir)) throw new Problem(`Run ${run.id} already exists in ${run.path()}. Choose another name.`);
+  mkdirSync(run.path("plan"), { recursive: true });
+  const example = { title: "", base: "main", github: true, setup: null, verify: [], test: "",
+    tickets: [{ key: "foundation", title: "", files: [], blockedBy: [] }] };
+  writeFileSync(run.path("plan", "plan.json"), JSON.stringify(example, null, 2));
+  return `Created run ${run.id}. Write the plan in ${run.path("plan")}: plan.json, feature.md and one <key>.md per ticket.`;
+}
+
+function check(run: Run, project: string) {
+  const plan = run.loadPlan();
+  const problems = planProblems(plan, git(project, "ls-files").split("\n"), (key) => existsSync(run.path("plan", `${key}.md`)));
+  if (problems.length > 0) throw new Problem(`The plan has ${problems.length} problem(s):\n${problems.map((p) => `- ${p}`).join("\n")}`);
+  return plan;
+}
+
+function start(run: Run) {
+  const { project } = Run.forProject(process.cwd(), run.id.split("/")[1]!);
+  if (!run.started) {
+    const plan = check(run, project);
+    const remote = git(project, "remote").split("\n").includes("origin");
+    if (plan.github && !remote) throw new Problem('The project has no "origin" remote. Set "github" to false in plan.json to run without issues and a pull request.');
+    if (remote) git(project, "fetch", "--quiet", "origin");
+    const branch = `factory/${run.id.split("/")[1]}`;
+    const tree = run.path("feature-branch");
+    git(project, "worktree", "add", "--quiet", "--no-track", "-b", branch, tree, remote ? `origin/${plan.base}` : plan.base);
+    const failed = [...(plan.setup ? [plan.setup] : []), ...plan.verify].map((c) => ({ c, ...sh(c, tree) })).find((r) => !r.ok);
+    if (failed) {
+      git(project, "worktree", "remove", "--force", tree);
+      git(project, "branch", "-D", branch);
+      throw new Problem(`"${failed.c}" fails before any change was made:\n${tail(failed.output)}`);
+    }
+    run.write({ project, branch, plan, tests: "waiting", jobs: [],
+      tickets: plan.tickets.map((t) => ({ ...t, state: "waiting", rounds: 0, failures: 0, suites: [t.key] })) });
+  }
+  if (run.read().plan.github) publish(run);
+  const state = run.read();
+  const target = readModels().dispatch[0]!;
+  return [
+    `Run ${run.id} is ready${state.issue ? `: issue #${state.issue}` : ""}.`,
+    `Commits will be public under this name: ${git(project, "config", "user.name")} <${git(project, "config", "user.email")}>`,
+    "Now call t3_thread_launch with exactly these arguments:",
+    fence(JSON.stringify({
+      title: `Factory: ${state.plan.title}`,
+      modelSelection: { instanceId: target.providerInstanceId, model: target.model, options: target.options ?? {} },
+      workspaceStrategy: { type: "root" },
+      clientRequestId: `${run.id}/dispatch`,
+      message: `Read ${skill("factory-dispatch")} and follow it. The run is ${run.id}. Start with:\n\n${command("next", run.id)}`,
+    }, null, 2)),
+  ].join("\n\n");
+}
+
+/** Creates the issues that don't exist yet, blockers first, so a failed start can be repeated. */
+function publish(run: Run) {
+  const { project, plan } = run.read();
+  const issue = (title: string, body: string) => {
+    writeFileSync(run.path("body.md"), body);
+    return Number(tool("gh", ["issue", "create", "--title", title, "--body-file", run.path("body.md")], project).split("/").pop());
+  };
+  const idOf = (number: number) => tool("gh", ["api", `repos/{owner}/{repo}/issues/${number}`, "--jq", ".id"], project);
+  const link = (path: string, field: string, number: number) => tool("gh", ["api", "--method", "POST", `repos/{owner}/{repo}/issues/${path}`, "-F", `${field}=${idOf(number)}`], project);
+  const parent = run.read().issue ?? issue(plan.title, run.text("plan", "feature.md"));
+  run.update((s) => { s.issue = parent; });
+  for (let left = plan.tickets; left.length > 0;) {
+    const numbers = new Map(run.read().tickets.map((t) => [t.key, t.issue]));
+    for (const t of left.filter((t) => t.blockedBy.every((key) => numbers.get(key)))) {
+      if (numbers.get(t.key)) continue;
+      const blockers = t.blockedBy.map((key) => numbers.get(key)!);
+      const number = issue(t.title, `${run.text("plan", `${t.key}.md`)}\n\n## Files\n\nOnly these may change:\n\n${list(t.files)}\n`);
+      run.update((s) => { ticketOf(s, t.key).issue = number; });
+      link(`${parent}/sub_issues`, "sub_issue_id", number);
+      for (const blocker of blockers) link(`${number}/dependencies/blocked_by`, "issue_id", blocker);
+    }
+    const done = new Set(run.read().tickets.filter((t) => t.issue).map((t) => t.key));
+    left = left.filter((t) => !done.has(t.key));
+  }
+}
+
+// ---------------------------------------------------------------- dispatching
+
+function addJob(state: State, role: Job["role"], ticket?: string, avoid?: Job["target"]) {
+  const number = state.jobs.filter((j) => j.role === role && j.ticket === ticket).length + 1;
+  state.jobs.push({ id: [ticket, role, number].filter(Boolean).join("-"), role, state: "new",
+    target: pickTarget(readModels()[role], state.jobs, avoid), ...(ticket && { ticket }) });
+}
+
+function stop(t: Ticket, why: string) {
+  t.state = "stopped";
+  t.why = why;
+}
+
+/** Sends a ticket back to a coder, or stops it when its fix rounds are used up. */
+function fix(state: State, t: Ticket, problem: string) {
+  t.problem = problem;
+  if (t.rounds >= MAX_FIX_ROUNDS) return stop(t, `Still not right after ${MAX_FIX_ROUNDS} fix rounds.\n\n${problem}`);
+  t.rounds++;
+  t.failures = 0;
+  t.state = "coding";
+  addJob(state, "code", t.key);
+}
+
+function verify(state: State, cwd: string): string | undefined {
+  for (const c of state.plan.verify) {
+    const result = sh(c, cwd);
+    if (!result.ok) return `\`${c}\` fails:\n${fence(tail(result.output))}`;
+  }
+  return undefined;
+}
+
+function merge(run: Run, key: string) {
+  const state = run.read();
+  const t = ticketOf(state, key);
+  const tree = run.path("feature-branch");
+  const before = git(tree, "rev-parse", "HEAD");
+  const first = `Start with \`git merge ${state.branch}\` in your folder, because other tickets were merged since.`;
+  let problem: string | undefined;
+  try {
+    git(tree, "merge", "--quiet", "--no-ff", "-m", `Merge ticket: ${t.title}`, t.sha!);
+    const failure = verify(state, tree);
+    if (failure) problem = `The ticket worked alone, but not together with the feature branch. ${first}\n\n${failure}`;
+  } catch (error) {
+    problem = `The ticket conflicts with the feature branch. ${first} Solve the conflicts so that both sides keep working.\n\n${(error as Error).message}`;
+  }
+  if (problem) git(tree, "reset", "--quiet", "--hard", before);
+  run.update((s) => {
+    const ticket = ticketOf(s, key);
+    if (problem) fix(s, ticket, problem);
+    else ticket.state = "merged";
+  });
+}
+
+/** The dispatcher reports that an agent ended. What it handed in decides what happens next. */
+function finished(run: Run, id: string | undefined) {
+  const ready = run.update((state): string | undefined => {
+    const job = jobOf(state, id);
+    if (job.state === "closed" || job.state === "failed") return;
+    const submitted = job.state === "submitted";
+    job.state = submitted ? "closed" : "failed";
+    if (job.role === "tests") {
+      if (submitted && !job.stuck) state.tests = "done";
+      else if (submitted || state.jobs.filter((j) => j.role === "tests" && j.state === "failed").length >= MAX_FAILURES) {
+        state.tests = "stopped";
+        state.testsWhy = job.stuck ?? "The test writer ended twice without handing in tests.";
+      } else addJob(state, "tests");
+      return;
+    }
+    const t = ticketOf(state, job.ticket);
+    if (job.stuck) return stop(t, `${job.id} says it can't be done as written: ${job.stuck}`) as undefined;
+    if (!submitted) {
+      if (++t.failures >= MAX_FAILURES) stop(t, `Two agents in a row ended without handing in ${job.role === "code" ? "code" : "a review"}.`);
+      else addJob(state, job.role, t.key, job.target);
+      return;
+    }
+    t.failures = 0;
+    if (job.role === "code") {
+      t.state = "reviewing";
+      addJob(state, "review", t.key);
+      return;
+    }
+    if (job.verdict === "pass") return t.key;
+    t.suites.push(job.id);
+    fix(state, t, `The review found bugs. Each has a test that fails now and must pass.\n\n${run.text("reports", `${job.id}.md`)}`);
+    return;
+  });
+  if (ready) merge(run, ready);
+  return next(run);
+}
+
+function schedule(run: Run) {
+  run.update((state) => {
+    if (state.tests === "waiting") {
+      state.tests = "writing";
+      addJob(state, "tests");
+    }
+    if (state.tests !== "done") return;
+    for (const t of state.tickets) {
+      const coders = state.jobs.filter((j) => j.role === "code" && ["new", "started"].includes(j.state)).length;
+      if (coders >= MAX_CODERS) return;
+      if (t.state !== "waiting" || !t.blockedBy.every((key) => ticketOf(state, key).state === "merged")) continue;
+      t.state = "coding";
+      addJob(state, "code", t.key);
+    }
+  });
+}
+
+/** All tickets are merged: run the hidden feature tests, then open the pull request. */
+function finish(run: Run) {
+  const state = run.read();
+  const tree = run.path("feature-branch");
+  if (!state.tickets.some((t) => t.key === "feature")) {
+    const files = copySuite(run, "feature", tree);
+    const result = sh(testCommand(state, files), tree);
+    if (!result.ok) {
+      for (const file of files) rmSync(join(tree, file));
+      run.update((s) => {
+        s.tickets.push({ key: "feature", title: "Make the feature tests pass", files: [...new Set(s.plan.tickets.flatMap((t) => t.files))],
+          blockedBy: [], state: "coding", rounds: 0, failures: 0, suites: ["feature"],
+          problem: `Every ticket is merged, but the tests for the whole feature fail:\n${fence(tail(result.output))}` });
+        addJob(s, "code", "feature");
+      });
+      return;
+    }
+    git(tree, "add", "--force", "--", ...files);
+    if (git(tree, "diff", "--cached", "--name-only")) git(tree, "commit", "--quiet", "-m", "Add tests for the whole feature");
+  }
+  let done = `The feature is on the local branch ${state.branch}.`;
+  if (state.plan.github) {
+    writeFileSync(run.path("body.md"), pullRequestBody(run, state));
+    git(tree, "push", "--quiet", "--set-upstream", "origin", state.branch);
+    const url = tool("gh", ["pr", "create", "--base", state.plan.base, "--head", state.branch, "--title", state.plan.title, "--body-file", run.path("body.md")], tree);
+    done = `The pull request is open: ${url}`;
+  }
+  run.update((s) => { s.done = done; });
+  git(state.project, "worktree", "remove", "--force", tree);
+}
+
+function pullRequestBody(run: Run, state: State) {
+  const notes = state.tickets.flatMap((t) => {
+    const last = state.jobs.filter((j) => j.role === "review" && j.ticket === t.key && j.verdict === "pass").pop();
+    const text = last && run.text("reports", `${last.id}.md`).split(/^## Notes\s*$/m)[1]?.trim();
+    return text ? [`**${t.title}**\n\n${text}`] : [];
+  });
+  const issues = [state.issue, ...state.tickets.map((t) => t.issue)].filter((n) => n !== undefined);
+  return [
+    run.text("plan", "feature.md"),
+    "## Tickets",
+    `| Ticket | Issue | Fix rounds |\n|---|---|---|\n${state.tickets.map((t) => `| ${t.title} | ${t.issue ? `#${t.issue}` : "-"} | ${t.rounds} |`).join("\n")}`,
+    "## How it was checked",
+    `${list(state.plan.verify)}\n- Tests written from the tickets before the code, including tests for the whole feature that the coders didn't see\n- An independent review of every ticket`,
+    ...(notes.length > 0 ? ["## Notes from the reviews", ...notes] : []),
+    issues.map((n) => `Closes #${n}`).join("\n"),
+  ].join("\n\n");
+}
+
+function summary(state: State) {
+  const minutes = (j: Job) => (j.startedAt && j.submittedAt ? `${((Date.parse(j.submittedAt) - Date.parse(j.startedAt)) / 60_000).toFixed(1)} min` : "-");
+  const result = (j: Job) => (j.stuck ? "stuck" : j.verdict ?? (j.state === "closed" ? "done" : j.state));
+  return [
+    `| Job | Model | Result | Time |\n|---|---|---|---|\n${state.jobs.map((j) => `| ${j.id} | ${j.target.model} | ${result(j)} | ${minutes(j)} |`).join("\n")}`,
+    `| Ticket | State | Fix rounds |\n|---|---|---|\n${state.tickets.map((t) => `| ${t.key} | ${t.state} | ${t.rounds} |`).join("\n")}`,
+  ].join("\n\n");
+}
+
+function next(run: Run): string {
+  schedule(run);
+  let state = run.read();
+  if (!state.done && state.tests === "done" && state.tickets.every((t) => t.state === "merged")) {
+    finish(run);
+    state = run.read();
+  }
+  if (state.done) return `DONE. ${state.done}\n\nTell the user, with this summary. The user merges, not you.\n\n${summary(state)}`;
+  const fresh = state.jobs.filter((j) => j.state === "new");
+  const running = state.jobs.filter((j) => j.state === "started" || j.state === "submitted");
+  if (fresh.length > 0) {
+    return [
+      `START ${fresh.length} agent(s). For each one, call delegate_task with exactly these arguments, then run the command below them with the taskId you got.`,
+      ...fresh.map((j) => `${fence(JSON.stringify({
+        title: `${j.id} (${run.id})`,
+        role: j.role === "code" ? "implementation" : j.role === "review" ? "review" : "test",
+        mode: "async", isolation: "worktree", clientRequestId: `${run.id}/${j.id}`, target: j.target,
+        task: `Read ${skill(`factory-${j.role}`)} and follow it. Your job is ${j.id}. Run this in your working folder first, it prints everything you need:\n\n${command("begin", run.id, j.id)}`,
+      }, null, 2))}\n\n${command("started", run.id, j.id, "<taskId>")}`),
+      "Then end your turn. You are woken when an agent ends.",
+    ].join("\n\n");
+  }
+  if (running.length > 0) {
+    return `WAIT. End your turn. When one of these agents ends, run its command:\n\n${running.map((j) => `- ${j.id} (task ${j.taskId ?? "unknown"}): ${command("finished", run.id, j.id)}`).join("\n")}`;
+  }
+  const stopped = [...(state.tests === "stopped" ? [{ key: "tests", why: state.testsWhy }] : []), ...state.tickets.filter((t) => t.state === "stopped")];
+  return [
+    "STOPPED. The user has to decide. Tell them what stopped and why, then wait for their answer.",
+    ...stopped.map((t) => `### ${t.key}\n\n${t.why}`),
+    `To try again with the user's answer: ${command("retry", run.id, "<key>", '"<answer>"')}`,
+    `To merge a ticket as it is, when the user says the review is wrong: ${command("accept", run.id, "<key>")}`,
+    summary(state),
+  ].join("\n\n");
+}
+
+function started(run: Run, id: string | undefined, taskId: string | undefined) {
+  run.update((state) => {
+    const job = jobOf(state, id);
+    if (!taskId) throw new Problem("Give the taskId that delegate_task returned.");
+    job.taskId = taskId;
+    if (job.state === "new") job.state = "started";
+  });
+  const left = run.read().jobs.filter((j) => j.state === "new").map((j) => j.id);
+  return left.length > 0 ? `Recorded. Still to start from your list: ${left.join(", ")}` : next(run);
+}
+
+function retry(run: Run, key: string | undefined, answer: string) {
+  run.update((state) => {
+    if (key === "tests" && state.tests === "stopped") {
+      state.tests = "writing";
+      state.testsWhy = `The user says: ${answer}`;
+      return addJob(state, "tests");
+    }
+    const t = ticketOf(state, key);
+    if (t.state !== "stopped") throw new Problem(`Ticket ${key} is not stopped.`);
+    Object.assign(t, { state: "coding", rounds: 0, failures: 0, problem: `${t.why}\n\nThe user decided: ${answer}` });
+    addJob(state, "code", t.key);
+  });
+  return next(run);
+}
+
+function accept(run: Run, key: string | undefined) {
+  const t = ticketOf(run.read(), key);
+  if (t.state !== "stopped" || !t.sha) throw new Problem(`Ticket ${key} is not a stopped ticket with submitted code.`);
+  merge(run, t.key);
+  return next(run);
+}
+
+// ---------------------------------------------------------------- agents
+
+const same = (a: string, b: string) => realpathSync.native(a).toLowerCase() === realpathSync.native(b).toLowerCase();
+
+/** Agents work in their own worktree. This refuses the user's checkout, where switching commits would disturb their work. */
+function agentFolder(run: Run, state: State): string {
+  const cwd = git(process.cwd(), "rev-parse", "--show-toplevel");
+  if (same(cwd, state.project) || same(cwd, run.path("feature-branch"))) throw new Problem(`Run this in your own worktree, not in ${cwd}.`);
+  const shared = (dir: string) => resolve(dir, git(dir, "rev-parse", "--git-common-dir"));
+  if (!same(shared(cwd), shared(state.project))) throw new Problem(`${cwd} is not a worktree of ${state.project}.`);
+  return cwd;
+}
+
+function copySuite(run: Run, name: string, cwd: string): string[] {
+  const files = run.suite(name);
+  for (const file of files) {
+    mkdirSync(dirname(join(cwd, file)), { recursive: true });
+    copyFileSync(run.path("suites", name, file), join(cwd, file));
+  }
+  return files;
+}
+
+function ticketText(run: Run, state: State, t: Ticket) {
+  if (t.key === "feature") return t.title;
+  if (!t.issue) return run.text("plan", `${t.key}.md`);
+  return tool("gh", ["issue", "view", String(t.issue), "--json", "body", "--jq", ".body"], state.project);
+}
+
+function begin(run: Run, id: string | undefined): string {
+  const state = run.read();
+  const job = jobOf(state, id);
+  if (job.state !== "new" && job.state !== "started") throw new Problem(`Job ${job.id} is already ${job.state}.`);
+  const cwd = agentFolder(run, state);
+  const t = job.ticket ? ticketOf(state, job.ticket) : undefined;
+  const locked = t && job.role === "code" ? t.suites : [];
+  if (!job.startedAt) {
+    if (git(cwd, "status", "--porcelain", "--untracked-files=no")) throw new Problem("Your worktree has uncommitted changes. Nobody should have worked here yet.");
+    git(cwd, "switch", "--quiet", "--detach", t?.sha ?? state.branch);
+    const files = locked.flatMap((name) => copySuite(run, name, cwd));
+    if (files.length > 0) {
+      git(cwd, "add", "--force", "--", ...files);
+      if (git(cwd, "diff", "--cached", "--name-only")) git(cwd, "commit", "--quiet", "-m", `Add tests for: ${t!.title}`);
+    }
+    if (state.plan.setup) {
+      const setup = sh(state.plan.setup, cwd);
+      if (!setup.ok) throw new Problem(`"${state.plan.setup}" fails:\n${tail(setup.output)}`);
+    }
+    const sha = git(cwd, "rev-parse", "HEAD");
+    run.update((s) => { Object.assign(jobOf(s, id), { sha, startedAt: new Date().toISOString() }); });
+  }
+  const feature = `# Feature\n\n${run.text("plan", "feature.md")}`;
+  const commands = `# Commands\n\nAll of these must pass:\n\n${list(state.plan.verify)}\n\nTo run only some test files: \`${state.plan.test}\``;
+  const handIn = `# Hand in\n\nWhen you are done: \`${command("submit", run.id, job.id)}\`\n\nIt checks your work and says what is missing. You are done only when it prints ACCEPTED.\n\nIf the job can't be done as written: \`${command("stuck", run.id, job.id, '"<why, in one or two sentences>"')}\``;
+
+  if (job.role === "tests") {
+    return [feature, ...state.tickets.map((x) => `# Ticket ${x.key}: ${x.title}\n\n${ticketText(run, state, x)}\n\nMay change: ${x.files.join(", ")}`),
+      `# Where the tests go\n\nWrite each file under its folder, with the path it will have in the project. Use new file names only.\n\n${list([...state.tickets.map((x) => `${run.path("suites", x.key)}/`), `${run.path("suites", "feature")}/`])}\n\nThe last folder is for tests of the whole feature. Coders don't see it.`,
+      ...(state.testsWhy ? [`# From the last attempt\n\n${state.testsWhy}`] : []), commands, handIn].join("\n\n");
+  }
+  const ticket = `# Your ticket: ${t!.title}\n\n${ticketText(run, state, t!)}`;
+  if (job.role === "code") {
+    return [feature, ticket, ...(t!.problem ? [`# Solve this now\n\n${t!.problem}`] : []),
+      `# Files\n\nYou may change:\n\n${list(t!.files)}\n\nThese tests are locked. Make them pass without editing them:\n\n${list(locked.flatMap((name) => run.suite(name)))}`,
+      commands, handIn].join("\n\n");
+  }
+  const base = git(cwd, "merge-base", state.branch, t!.sha!);
+  return [feature, ticket, `# What to review\n\n\`git diff ${base.slice(0, 10)} HEAD\``,
+    ...(t!.problem ? [`# What this version had to fix\n\n${t!.problem}`] : []),
+    `# Where your review goes\n\n- Report: \`${run.path("reports", `${job.id}.md`)}\`\n- Proofs, under the path they will have in the project: \`${run.path("suites", job.id)}/\``,
+    commands, handIn].join("\n\n");
+}
+
+function submit(run: Run, id: string | undefined): string {
+  const state = run.read();
+  const job = jobOf(state, id);
+  if (!job.startedAt) throw new Problem(`Run "begin" for ${job.id} first.`);
+  if (job.state !== "new" && job.state !== "started") throw new Problem(`Job ${job.id} is already ${job.state}.`);
+  const cwd = agentFolder(run, state);
+  const accepted = { tests: submitTests, code: submitCode, review: submitReview }[job.role](run, state, job, cwd);
+  run.update((s) => {
+    Object.assign(jobOf(s, id), { ...accepted, state: "submitted", submittedAt: new Date().toISOString() });
+    if (job.role === "code") ticketOf(s, job.ticket).sha = accepted.sha!;
+  });
+  return "ACCEPTED. End with a short report: what you did, what you are unsure about, and what you decided that the ticket didn't say.";
+}
+
+/** Runs test files in a clean checkout and leaves it clean. */
+function trySuite(run: Run, state: State, name: string, cwd: string, only?: string) {
+  const files = run.suite(name);
+  const taken = files.filter((file) => existsSync(join(cwd, file)));
+  if (taken.length > 0) throw new Problem(`These files already exist in the project. Use new names:\n${list(taken)}`);
+  copySuite(run, name, cwd);
+  try { return sh(testCommand(state, only ? [only] : files), cwd); } finally { for (const file of files) rmSync(join(cwd, file)); }
+}
+
+function submitTests(run: Run, state: State, _job: Job, cwd: string): Partial<Job> {
+  const names = [...state.tickets.map((t) => t.key), "feature"];
+  const empty = names.filter((name) => run.suite(name).length === 0);
+  if (empty.length > 0) throw new Problem(`No tests yet for: ${empty.join(", ")}`);
+  const files = names.flatMap((name) => run.suite(name));
+  const twice = files.filter((file, i) => files.indexOf(file) !== i);
+  if (twice.length > 0) throw new Problem(`Two folders contain the same file:\n${list(twice)}`);
+  for (const name of names) {
+    if (trySuite(run, state, name, cwd).ok) throw new Problem(`The tests in "${name}" pass before the feature exists, so they check nothing new.`);
+  }
+  return {};
+}
+
+function submitCode(run: Run, state: State, job: Job, cwd: string): Partial<Job> {
+  const t = ticketOf(state, job.ticket);
+  const forgotten = git(cwd, "ls-files", "--others", "--exclude-standard").split("\n").filter((file) => matches(file, t.files));
+  const open = git(cwd, "diff", "HEAD", "--name-only").split("\n").filter(Boolean);
+  if (forgotten.length + open.length > 0) throw new Problem(`Commit these files first:\n${list([...open, ...forgotten])}`);
+  const sha = git(cwd, "rev-parse", "HEAD");
+  if (sha === job.sha) throw new Problem("There is no new commit.");
+  if (git(cwd, "merge-base", job.sha!, sha) !== job.sha) throw new Problem("Your commits don't build on the commit you started from. Don't rewrite or drop earlier commits.");
+
+  const locked = t.suites.flatMap((name) => run.suite(name).map((file) => ({ file, original: run.path("suites", name, file) })));
+  const text = (path: string) => (existsSync(path) ? readFileSync(path, "utf8").replaceAll("\r\n", "\n") : undefined);
+  const edited = locked.filter(({ file, original }) => text(join(cwd, file)) !== text(original)).map(({ file }) => file);
+  if (edited.length > 0) throw new Problem(`These tests are locked. Put them back as they were:\n${list(edited)}`);
+  const names = new Set(locked.map(({ file }) => file));
+  const outside = git(cwd, "diff", "--name-only", "--no-renames", git(cwd, "merge-base", state.branch, sha), sha).split("\n")
+    .filter((file) => file && !names.has(file) && !matches(file, t.files));
+  if (outside.length > 0) throw new Problem(`This ticket may not change these files. Undo it in a new commit:\n${list(outside)}`);
+
+  const failure = verify(state, cwd);
+  if (failure) throw new Problem(failure);
+  const tests = sh(testCommand(state, [...names]), cwd);
+  if (!tests.ok) throw new Problem(`The locked tests fail:\n${tail(tests.output)}`);
+  git(cwd, "update-ref", `refs/factory/${run.id.split("/")[1]}/${t.key}`, sha); // keeps the commit when the worktree is deleted
+  return { sha };
+}
+
+function submitReview(run: Run, state: State, job: Job, cwd: string): Partial<Job> {
+  const t = ticketOf(state, job.ticket);
+  if (git(cwd, "rev-parse", "HEAD") !== t.sha || git(cwd, "diff", "HEAD", "--name-only")) throw new Problem("You changed the code. Put it back: a review only reports.");
+  const verdict = /^Verdict: (pass|bugs)\s*$/m.exec(run.text("reports", `${job.id}.md`).split("\n")[0]!)?.[1] as Job["verdict"];
+  if (!verdict) throw new Problem('The first line of the report must be "Verdict: pass" or "Verdict: bugs".');
+  const proofs = run.suite(job.id);
+  if (verdict === "pass" && proofs.length > 0) throw new Problem("The verdict is pass, but there are proofs. Change the verdict or delete them.");
+  if (verdict === "bugs" && proofs.length === 0) throw new Problem("A bug counts only with a proof: a test that fails because of it. Without one, move it to the notes.");
+  for (const proof of proofs) {
+    if (trySuite(run, state, job.id, cwd, proof).ok) throw new Problem(`${proof} passes, so it proves nothing. Fix it, or delete it and move the point to the notes.`);
+  }
+  return { verdict };
+}
+
+function stuck(run: Run, id: string | undefined, why: string) {
+  if (!why) throw new Problem("Say why.");
+  run.update((state) => { Object.assign(jobOf(state, id), { state: "submitted", stuck: why, submittedAt: new Date().toISOString() }); });
+  return "Noted. The user will decide. End your turn with a short report.";
+}
+
+// ---------------------------------------------------------------- command line
+
+const HELP = `Usage: node factory.ts <command>
+
+Planner:    new <name> | check <run> | start <run>
+Dispatcher: next <run> | started <run> <job> <taskId> | finished <run> <job> | retry <run> <key> "<answer>" | accept <run> <key>
+Agents:     begin <run> <job> | submit <run> <job> | stuck <run> <job> "<why>"
+Anyone:     summary <run>`;
+
+function main([name, id, ...rest]: string[]): string {
+  if (!name || !id) return HELP;
+  if (name === "new") return create(id);
+  const run = new Run(id);
+  switch (name) {
+    case "check": check(run, Run.forProject(process.cwd(), id.split("/")[1]!).project); return "The plan is complete.";
+    case "start": return start(run);
+    case "next": return next(run);
+    case "started": return started(run, rest[0], rest[1]);
+    case "finished": return finished(run, rest[0]);
+    case "retry": return retry(run, rest[0], rest.slice(1).join(" "));
+    case "accept": return accept(run, rest[0]);
+    case "begin": return begin(run, rest[0]);
+    case "submit": return submit(run, rest[0]);
+    case "stuck": return stuck(run, rest[0], rest.slice(1).join(" "));
+    case "summary": return summary(run.read());
+    default: return HELP;
+  }
+}
+
+try { console.log(main(process.argv.slice(2))); } catch (error) {
+  if (!(error instanceof Problem)) throw error;
+  console.error(`PROBLEM: ${error.message}`);
+  process.exitCode = 1;
+}

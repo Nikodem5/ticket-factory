@@ -1,0 +1,18 @@
+name: Idea
+description: Suggest a change to the factory
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes:
+      label: What problem would it solve?
+      description: Describe a real situation. Numbers help if you have them.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What would you build or change?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What could get worse, and how could we test it?

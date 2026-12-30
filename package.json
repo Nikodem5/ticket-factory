@@ -1,0 +1,22 @@
+{
+  "name": "ticket-factory",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Turns an idea into a reviewed pull request, with a team of coding agents and a script that decides every step",
+  "license": "MIT",
+  "author": "Nikodem5",
+  "repository": "github:Nikodem5/ticket-factory",
+  "homepage": "https://github.com/Nikodem5/ticket-factory#readme",
+  "bugs": "https://github.com/Nikodem5/ticket-factory/issues",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "check": "tsc",
+    "test": "node --test \"test/*.test.ts\"",
+    "install:factory": "node skills/factory/scripts/install.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}

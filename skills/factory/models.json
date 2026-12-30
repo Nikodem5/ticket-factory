@@ -1,0 +1,16 @@
+{
+  "dispatch": [
+    { "providerInstanceId": "pi", "model": "deepseek/deepseek-flash", "options": { "thinking": "high" } }
+  ],
+  "tests": [
+    { "providerInstanceId": "claudeAgent", "model": "claude-opus-5-6", "options": { "effort": "medium" } }
+  ],
+  "code": [
+    { "providerInstanceId": "pi", "model": "deepseek/deepseek-flash", "options": { "thinking": "high" } },
+    { "providerInstanceId": "claudeAgent", "model": "claude-sonnet-5-6", "options": { "effort": "medium" } },
+    { "providerInstanceId": "antigravity", "model": "gemini-helium", "options": { "thought_level": "medium" } }
+  ],
+  "review": [
+    { "providerInstanceId": "claudeAgent", "model": "claude-opus-5-6", "options": { "effort": "medium" } }
+  ]
+}
