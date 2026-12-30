@@ -73,7 +73,7 @@ The planner is whatever model you start `/factory` with.
 | Dispatcher | $0.007 | $0.01 |
 | Time after approval | 6 min | 23 min |
 | Fix rounds | 0 | 0 |
-| Bugs found afterwards | 0 | 1 rare one, caused by the plan |
+| Bugs found afterwards | 0 | 11 rare ones, all caused by the plan |
 
 Costs are list prices. Most of the models ran on subscriptions.
 
@@ -85,7 +85,7 @@ Costs are list prices. Most of the models ran on subscriptions.
 
 ## Next
 
-1. One improvement, chosen from what experiment 002 showed: a check of the plan, or a cheaper test writer.
+1. One improvement: a check of the plan, which worked well in [a separate test](docs/experiments/003-plan-checker.md), or a cheaper test writer.
 2. `/factory-setup`: choose models and rules by answering questions, without editing files.
 3. `/factory-migrate`: rewrite a repository's existing issues as factory tickets.
 
