@@ -5,6 +5,7 @@ Does the factory build features that work, what does it cost, and which part sho
 | # | Question | Result | Status |
 |---|---|---|---|
 | [001](001-one-ticket.md) | Can a cheap worker build a real feature from a ticket, and where does the money go? | Yes, after one fix round. Worker $0.06, orchestrator about $5.59. All tests passed on a first attempt that had two bugs. | Case study, one run, before the factory existed |
+| [002](002-first-real-feature.md) | Does the whole factory work on a real feature, and what do the checks miss? | Yes, on the first attempt, for $8.71. The test writer cost the most. The one bug came from the plan, so no later role caught it. | Case study, one run |
 
 ## How changes are tested
 

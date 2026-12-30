@@ -5,7 +5,7 @@
 
 Turns an idea into a reviewed pull request. You answer questions and decide the structure, and a team of coding agents does the rest. It runs in [T3 Code](https://t3.codes), because each role uses a different model.
 
-**Status:** first version, tried live on one toy project. See [what is tested](#tried-so-far).
+**Status:** first version, tried live on one toy project and one real feature. See [what is tested](#tried-so-far).
 
 ## Why
 
@@ -63,26 +63,29 @@ The planner is whatever model you start `/factory` with.
 
 ## Tried so far
 
-One live run on a toy project (2026-12-29): a small price library with one foundation ticket and two parallel ones, and a plan written by hand.
+| | Toy project (2026-12-29) | [Real feature](docs/experiments/002-first-real-feature.md) (2026-12-30) |
+|---|---|---|
+| Tickets | 3, two of them in parallel | 2, one after the other |
+| Planner | plan written by hand | $2.01 |
+| Test writer | $1.13 | $3.50 |
+| Coders | not fully priced | $0.79 |
+| Reviewers | $1.53 | $2.40 |
+| Dispatcher | $0.007 | $0.01 |
+| Time after approval | 6 min | 23 min |
+| Fix rounds | 0 | 0 |
+| Bugs found afterwards | 0 | 1 rare one, caused by the plan |
 
-| Role | Model | Agents | Cost |
-|---|---|---|---|
-| Dispatcher | DeepSeek Flash | 1, 31 calls | $0.007 |
-| Test writer | Claude Opus 5.6 | 1 | about $1.13 |
-| Coders | DeepSeek Flash, Claude Sonnet 5.6, Gemini Helium | 3 | Flash $0.004, others not priced |
-| Reviewers | Claude Opus 5.6 | 3 | about $1.53 |
-
-It took 6 minutes. Every ticket passed its first review, and separate edge cases tried by hand found no bug. Opus costs are list prices; the run used a subscription.
+Costs are list prices. Most of the models ran on subscriptions.
 
 | | Tested |
 |---|---|
-| Test writing, parallel coding, reviews, merging | live, one run |
+| Planner's handover, issues, test writing, coding, reviews, merging, the pull request | live |
+| Parallel coders | live, on the toy project only |
 | Fix rounds, tickets that don't fit together, stopping for the user | with scripted agents only |
-| Creating issues and the pull request, the planner's handover | not yet |
 
 ## Next
 
-1. The first real feature, measured as experiment 002.
+1. One improvement, chosen from what experiment 002 showed: a check of the plan, or a cheaper test writer.
 2. `/factory-setup`: choose models and rules by answering questions, without editing files.
 3. `/factory-migrate`: rewrite a repository's existing issues as factory tickets.
 
