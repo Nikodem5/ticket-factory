@@ -26,7 +26,9 @@ More coders help only when more than three tickets are ready at the same time. M
 
 ## Known weaknesses
 
-- **Reviews of small tickets are expensive.** In the toy run, reviewing about 40 lines cost $0.50, mostly for the agent's starting prompt and not for the code. So prefer fewer, larger tickets. One big ticket can be cheaper than three small ones.
+- **No agent checks the plan.** The test writer, coders and reviewers all treat a ticket as the truth. In [experiment 002](experiments/002-first-real-feature.md) a wrong rule went through every check.
+- **Tests are the biggest cost.** In the same run the test writer took 40% of the money. It writes a throwaway solution to try its tests on, so the feature is written twice.
+- **Reviews of small tickets are expensive.** In the toy run, reviewing about 40 lines cost $0.50, mostly for the agent's starting prompt and not for the code. In experiment 002 a small ticket cost as much to review as a large one. So prefer fewer, larger tickets. One big ticket can be cheaper than three small ones.
 - **Parallel coders repeat each other.** In the toy run two of them wrote the same helper. Shared code belongs in the foundation ticket.
 - **Feature tests aren't secret.** They are on the same computer, and nothing stops a coder from searching for them.
 - **Reviewers see one ticket at a time.** Only the feature tests check that the parts fit together.
