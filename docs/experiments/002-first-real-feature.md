@@ -1,6 +1,8 @@
-# 002: The factory built a real feature on its own, and the only bug was in the plan
+# 002: The factory built a real feature on its own, and its bugs were in the plan
 
 **Date:** 2026-12-30 · **Factory:** `c1613d9` · **Runs:** one, so this is a case study and not a benchmark
+
+> **Correction:** this report first said that the feature had one bug. [Experiment 003](003-plan-checker.md) found more, all rare and all caused by the plan. The numbers below are from the check right after the run.
 
 ## Question
 
