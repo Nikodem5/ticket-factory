@@ -8,6 +8,7 @@ Changes that users will notice. The format follows [Keep a Changelog](https://ke
 
 - `/factory`: plan a feature with an agent, then let others write tests, build and review it
 - A plan checker looks for gaps in the plan before you approve it. You can skip it
+- Other harnesses than T3 Code: Claude Code, Antigravity, dsh, or command line agents without a dispatcher. Choose one with `FACTORY_HARNESS` or in `~/.factory/config.json`
 - Glossary of the words this project uses
 
 ### Fixed

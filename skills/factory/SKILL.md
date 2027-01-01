@@ -77,7 +77,7 @@ You can't see what you missed, and everyone after you treats the plan as the tru
 
 Tell the user that you start it. It costs money before they approve the plan (about $1.50 with the default model in our test). Skip it only when they don't want it, have already approved the plan, or the change is too small to have surprising cases. Say so when you skip it.
 
-1. Run `plan-check <run>` and call `delegate_task` with exactly the arguments it prints. If you don't see that tool, look for it with `tool_search`. Call `orchestrator_capabilities` once before. Then end your turn.
+1. Run `plan-check <run>` and do what it prints: call the tool it names with exactly those arguments, or run the command. If you don't see the tool, look for it with your tool search. Call `orchestrator_capabilities` once before `delegate_task`. Then end your turn.
 2. When the agent ends, run the printed `summary` command, then read the report.
 3. Look up each finding yourself, because the checker can be wrong. Fix the plan where the answer is clear. Ask the user, as in step 2, when a finding needs a decision about behavior or structure.
 4. Run `check <run>` again. Run `plan-check <run>` again only if you changed rules in a way that could open new gaps. Don't repeat it until it passes: rare cases can go out of scope, in writing.
@@ -92,9 +92,13 @@ Change the plan until the user clearly approves it. Silence or a new question is
 
 ## 6. Hand over
 
-Run `start <run>`. It checks that the project passes its own checks, creates the issues and prints the arguments for the dispatcher's thread. If the name or email address in the output might not be what the user wants in public, ask before going on.
+Run `start <run>`. It checks that the project passes its own checks, creates the issues and prints how to start the dispatcher. If the name or email address in the output might not be what the user wants in public, ask before going on.
 
-Call `t3_thread_launch` with exactly those arguments. Give the user the link to the thread, and end. The dispatcher asks them if something needs a decision.
+Then do exactly what it prints. That depends on the harness:
+
+- **`t3_thread_launch` with arguments:** call it, give the user the link to the thread, and end. The dispatcher asks them if something needs a decision.
+- **A message to follow in this session:** you are the dispatcher from now on, and no longer the planner.
+- **A command to run in the background:** it does the dispatching. When it ends, tell the user what it says. If it says `STOPPED`, ask them, run `retry` or `accept` with their answer, and then the same command again.
 
 ## Words
 

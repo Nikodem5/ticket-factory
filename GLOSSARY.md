@@ -34,7 +34,7 @@ _Avoid_: ticket creator, architect
 **Plan checker**: Looks for gaps in the plan before the user approves it. Never the agent that wrote the plan.
 _Avoid_: plan reviewer, critic
 
-**Dispatcher**: Starts the agents that the script names. Decides nothing.
+**Dispatcher**: Starts the agents that the script names. Decides nothing. With the `cli` harness, the script does this itself.
 _Avoid_: orchestrator, mediator, manager
 
 **Test writer**: Writes all tests before there is code.
@@ -46,6 +46,9 @@ _Avoid_: worker, implementer
 **Reviewer**: Looks for bugs in one finished ticket. Never the agent that wrote the code.
 
 **Script**: `skills/factory/scripts/factory.ts`. It keeps the state of a run, checks work, merges tickets and decides the next step.
+
+**Harness**: The program that runs the agents, such as T3 Code or Claude Code. The script does the same steps in each.
+_Avoid_: provider, platform, runner
 
 ## Quality
 

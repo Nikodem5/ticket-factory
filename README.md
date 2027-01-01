@@ -3,7 +3,7 @@
 [![check](https://github.com/Nikodem5/ticket-factory/actions/workflows/check.yml/badge.svg)](https://github.com/Nikodem5/ticket-factory/actions/workflows/check.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Turns an idea into a reviewed pull request. You answer questions and decide the structure, and a team of coding agents does the rest. It runs in [T3 Code](https://t3.codes), because each role uses a different model.
+Turns an idea into a reviewed pull request. You answer questions and decide the structure, and a team of coding agents does the rest. It runs in [T3 Code](https://t3.codes), because each role uses a different model. [Other harnesses](docs/design.md#harnesses) work too, but are only tested with scripted agents.
 
 **Status:** first version, tried live on one toy project and one real feature. See [what is tested](#tried-so-far).
 
@@ -44,7 +44,7 @@ The [design page](docs/design.md) gives the reason for each of these choices, an
 
 ## Set up
 
-You need T3 Code, Git, Node.js 24 or newer, and the [GitHub CLI](https://cli.github.com) for issues and pull requests.
+You need T3 Code or [another harness](docs/design.md#harnesses), Git, Node.js 24 or newer, and the [GitHub CLI](https://cli.github.com) for issues and pull requests.
 
 ```bash
 git clone https://github.com/Nikodem5/ticket-factory
@@ -52,7 +52,7 @@ cd ticket-factory
 npm run install:factory
 ```
 
-This links the skill into `~/.agents/skills` (Pi), `~/.gemini/config/skills` (Gemini) and `~/.claude/skills` (Claude Code). Keep the cloned folder, because the links point to it. To remove the factory, delete the `factory` link in all three places.
+This links the skill into `~/.agents/skills` (Pi and dsh), `~/.gemini/config/skills` (Gemini) and `~/.claude/skills` (Claude Code). Keep the cloned folder, because the links point to it. To remove the factory, delete the `factory` link in all three places.
 
 ## Models
 

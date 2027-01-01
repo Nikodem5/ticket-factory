@@ -13,6 +13,38 @@ Why the factory is built the way it is. How to use it is in the [README](../READ
 - **Tickets that run together can't share files.** The script refuses a plan where they do.
 - **It never touches your checkout.** Agents work in their own worktrees. The run is stored in `~/.factory/<project>/<name>`.
 
+## Harnesses
+
+A harness is the program that runs the agents. The script decides the same steps in all of them. Only [`harnesses.ts`](../skills/factory/scripts/harnesses.ts) knows how each one starts an agent: who makes the worktree, which models it can use, and what `start` and `next` print.
+
+| Harness | Dispatcher | Starts agents with | Worktree made by | Models |
+|---|---|---|---|---|
+| `t3-code` (default) | a new thread | `delegate_task` | T3 Code | exactly as in `models.json` |
+| `claude-code` | your session | the `Agent` tool | Claude Code | the newest Opus, Sonnet or Haiku. Others on the list are skipped |
+| `antigravity` | your session | `invoke_subagent` | Antigravity (`branch`) | `flash_lite`, `flash`, `pro`, or the one of your session |
+| `dsh` | your session | `subagent`, or `dsh --profile headless` | the script | the one of your session, unless you list `dsh` models |
+| `cli` | none, the script does it | `claude -p`, `pi -p`, `agy --print`, `dsh --profile headless` | the script | as in `models.json`. `dsh` uses the model of its profile |
+
+Choose one for new runs with `FACTORY_HARNESS`, or in `~/.factory/config.json`. The environment wins. A run keeps the harness it started with, because its jobs already have models that fit.
+
+```json
+{
+  "harness": "cli",
+  "cli": {
+    "commands": { "review": ["claude", "-p", "--model", "{model}", "--permission-mode", "auto", "--add-dir", "{run}"] },
+    "timeoutMinutes": 60
+  }
+}
+```
+
+`commands` has the name of a role, or a `providerInstanceId` from `models.json`. A role wins. The script fills in `{model}`, `{effort}`, `{job}`, `{run}` (the run's folder), `{git}` (the project's Git folder) and `{prompt}`. Without `{prompt}`, the prompt goes to the program's stdin.
+
+With `cli`, `run <run>` starts all agents and returns when the run is done or you have to decide. `run <run> --dry-run` only shows the commands. If it is interrupted, run it again. The output of each agent is in the run's `logs` folder.
+
+- **A dispatcher in your session costs more than a cheap model in a new one**, because it rereads the planning chat with every call. `cli` costs nothing for dispatching.
+- **Every agent needs to write outside its worktree**: to the run's folder and, for commits, to the project's Git folder. The shipped commands allow that and never switch off permission checks. An agent that isn't allowed to do something hands in nothing, and its log says why.
+- **The script removes the worktrees it makes** as soon as a job is over, including work that was never handed in. Submitted commits stay under `refs/factory/`.
+
 ## Limits on a run
 
 These numbers are starting points and not measured results. They are constants at the top of [`factory.ts`](../skills/factory/scripts/factory.ts).
@@ -34,5 +66,6 @@ More coders help only when more than three tickets are ready at the same time. M
 - **Parallel coders repeat each other.** In the toy run two of them wrote the same helper. Shared code belongs in the foundation ticket.
 - **Feature tests aren't secret.** They are on the same computer, and nothing stops a coder from searching for them.
 - **Reviewers see one ticket at a time.** Only the feature tests check that the parts fit together.
-- **Old worktrees stay.** T3 Code keeps them after a run. Remove them there or with `git worktree remove`.
-- **A restart isn't automatic.** If T3 Code or the computer stops, tell the dispatcher to run `next`. An agent that was working is not restarted by itself.
+- **Only `t3-code` has run with real agents.** The other harnesses are tested with scripted agents and against the documentation of each program.
+- **Old worktrees can stay.** T3 Code keeps them after a run. Remove them there or with `git worktree remove`.
+- **A restart isn't automatic.** If the harness or the computer stops, tell the dispatcher to run `next`, or repeat `run` with the `cli` harness. An agent that was working is not restarted by itself.

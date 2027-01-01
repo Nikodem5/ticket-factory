@@ -53,6 +53,8 @@ export interface Job {
 
 export interface State {
   project: string;
+  /** What starts the agents. Missing in runs from before there was a choice. */
+  harness?: string;
   branch: string;
   plan: Plan;
   issue?: number;
@@ -107,6 +109,9 @@ export class Run {
     if (!existsSync(file)) throw new Problem(`Missing file: ${file}`);
     return readFileSync(file, "utf8").trim();
   }
+
+  /** Where a job works, when the script makes its worktree. */
+  worktree(job: string) { return this.path("worktrees", job); }
 
   get started() { return existsSync(this.path("state.json")); }
 
