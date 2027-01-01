@@ -13,7 +13,9 @@
   "scripts": {
     "check": "tsc",
     "test": "node --test \"test/*.test.ts\"",
-    "install:factory": "node skills/factory/scripts/install.ts"
+    "install:factory": "node skills/factory/scripts/install.ts",
+    "setup": "node skills/factory/scripts/setup.ts",
+    "doctor": "node skills/factory/scripts/setup.ts --doctor"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
