@@ -30,4 +30,5 @@ You are the **dispatcher**. A script decides every step. You start the agents it
 - Don't change the arguments, even if the agent seems to need more. Don't use another tool instead, unless the output says so.
 - If starting an agent fails because a model is unavailable, run `finished` for that job. The script chooses what to do. Don't choose another model yourself, and tell the user about it at the end.
 - An agent's own report doesn't matter for the next step. Even if it says it failed or succeeded, run `finished`: the script knows what was handed in.
+- If your harness told you an agent's tokens or cost in US dollars, add `--tokens <number>` and `--cost-usd <number>` to its `finished` command. Don't look for them or estimate them.
 - If you lost track, run the `next` command. It always shows the current state.

@@ -25,7 +25,7 @@ A harness is the program that runs the agents. The script decides the same steps
 | `dsh` | your session | `subagent`, or `dsh --profile headless` | the script | the one of your session, unless you list `dsh` models |
 | `cli` | none, the script does it | `claude -p`, `pi -p`, `agy --print`, `dsh --profile headless` | the script | as in `models.json`. `dsh` uses the model of its profile |
 
-Choose one for new runs with `FACTORY_HARNESS`, or in `~/.factory/config.json`. The environment wins. A run keeps the harness it started with, because its jobs already have models that fit.
+Choose one for new runs with `npm run setup`, with `FACTORY_HARNESS`, or in `~/.factory/config.json`. The environment wins. A run keeps the harness it started with, because its jobs already have models that fit.
 
 ```json
 {
@@ -43,7 +43,21 @@ With `cli`, `run <run>` starts all agents and returns when the run is done or yo
 
 - **A dispatcher in your session costs more than a cheap model in a new one**, because it rereads the planning chat with every call. `cli` costs nothing for dispatching.
 - **Every agent needs to write outside its worktree**: to the run's folder and, for commits, to the project's Git folder. The shipped commands allow that and never switch off permission checks. An agent that isn't allowed to do something hands in nothing, and its log says why.
-- **The script removes the worktrees it makes** as soon as a job is over, including work that was never handed in. Submitted commits stay under `refs/factory/`.
+- **The script removes the worktrees it makes** as soon as a job is over, including work that was never handed in. Submitted commits stay under `refs/factory/` until the run is done.
+
+## Cleaning up
+
+When the pull request is open, every submitted commit is in the feature branch. So the script then removes the run's refs and worktrees, and keeps `state.json`, `plan/` and `reports/` as records.
+
+A run that stops halfway keeps everything, because you may want to go on. `clean <run>` gives it up: agents that still work can't hand in anymore, and the output lists commits that were never merged. It never deletes the feature branch, which may hold merged tickets, and it refuses while a process that the script started is still running.
+
+## Numbers
+
+`state.json` has the times of the run and, for each job, `durationMs`, `retries` (jobs just before it that handed in nothing), `fixRounds` (the round it belongs to) and, if known, `tokens` and `costUsd`. `status <run>` turns them into tables for an [experiment](experiments/README.md).
+
+- **Time since the start** includes waiting for you. **Agent time** adds up the jobs, so with parallel coders it can be longer.
+- A job's time goes from `begin` to handing in. If it handed in nothing, it goes to the moment when someone noticed.
+- **Tokens and cost are only as complete as the reports.** With `cli`, the script reads them from the last line of an agent's output that is a JSON object with `total_cost_usd` and `usage`, or with `tokens` and `costUsd`. For Claude, add `"--output-format", "json"` to its command in `config.json`. Otherwise the dispatcher can pass them on: `finished <run> <job> --tokens 1200 --cost-usd 0.05`. Tokens include cached ones. The planner and the dispatcher aren't counted.
 
 ## Limits on a run
 
@@ -67,5 +81,5 @@ More coders help only when more than three tickets are ready at the same time. M
 - **Feature tests aren't secret.** They are on the same computer, and nothing stops a coder from searching for them.
 - **Reviewers see one ticket at a time.** Only the feature tests check that the parts fit together.
 - **Only `t3-code` has run with real agents.** The other harnesses are tested with scripted agents and against the documentation of each program.
-- **Old worktrees can stay.** T3 Code keeps them after a run. Remove them there or with `git worktree remove`.
+- **Old worktrees can stay.** The script removes only those it made. T3 Code keeps its own after a run. Remove them there or with `git worktree remove`.
 - **A restart isn't automatic.** If the harness or the computer stops, tell the dispatcher to run `next`, or repeat `run` with the `cli` harness. An agent that was working is not restarted by itself.

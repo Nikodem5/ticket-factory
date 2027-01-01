@@ -1,9 +1,13 @@
 /** Decides every step of a factory run. Agents start and do the jobs it hands out. See docs/design.md. */
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { alive, clean, pidOf, sweep, tidy } from "./cleanup.ts";
 import { chosenHarness, cliCommand, harness, showCommand, startCli, HARNESSES, usableTargets, type Work } from "./harnesses.ts";
-import { git, matches, pickTarget, planProblems, Problem, readModels, Run, sh, tail, tool, type Job, type State, type Ticket } from "./run.ts";
+import { endJob, jobTable, readUsage, summary } from "./metrics.ts";
+import { git, matches, pickTarget, planProblems, Problem, readModels, Run, sh, tail, tool, type Job, type State, type Ticket, type Usage } from "./run.ts";
+import { doctor } from "./setup.ts";
 
 const MAX_FIX_ROUNDS = 2;
 const MAX_FAILURES = 2;
@@ -36,6 +40,7 @@ function create(name: string) {
   const { run } = Run.forProject(process.cwd(), name);
   if (existsSync(run.dir)) throw new Problem(`Run ${run.id} already exists in ${run.path()}. Choose another name.`);
   mkdirSync(run.path("plan"), { recursive: true });
+  writeFileSync(run.path("created"), new Date().toISOString());
   const example = { title: "", base: "main", github: true, setup: null, verify: [], test: "",
     tickets: [{ key: "foundation", title: "", files: [], blockedBy: [] }] };
   writeFileSync(run.path("plan", "plan.json"), JSON.stringify(example, null, 2));
@@ -65,7 +70,7 @@ function planCheck(run: Run) {
   const h = chosenHarness();
   const { job, lost } = run.updatePlanChecks((jobs) => {
     const lost = jobs.find((j) => j.state === "new" || j.state === "started");
-    if (lost) lost.state = "failed";
+    if (lost) endJob(lost, "failed");
     addJob({ jobs, harness: h.name }, "plan-check", undefined, lost?.target);
     return { job: Object.assign(jobs.at(-1)!, { sha }), lost };
   });
@@ -102,7 +107,8 @@ function start(run: Run) {
       git(project, "branch", "-D", branch);
       throw new Problem(`"${failed.c}" fails before any change was made:\n${tail(failed.output)}`);
     }
-    run.begin({ project, harness: h.name, branch, plan, tests: "waiting",
+    run.begin({ project, harness: h.name, branch, plan, tests: "waiting", startedAt: new Date().toISOString(),
+      ...(existsSync(run.path("created")) && { createdAt: run.text("created") }),
       tickets: plan.tickets.map((t) => ({ ...t, state: "waiting", rounds: 0, failures: 0, suites: [t.key] })) });
   }
   if (run.read().plan.github) publish(run);
@@ -149,9 +155,10 @@ function publish(run: Run) {
 
 const harnessOf = (state: Pick<State, "harness">) => harness(state.harness ?? "t3-code");
 
-function addJob(state: Pick<State, "jobs" | "harness">, role: Job["role"], ticket?: string, avoid?: Job["target"]) {
-  const number = state.jobs.filter((j) => j.role === role && j.ticket === ticket).length + 1;
-  state.jobs.push({ id: [ticket, role, number].filter(Boolean).join("-"), role, state: "new",
+function addJob(state: Pick<State, "jobs" | "harness"> & { tickets?: Ticket[] }, role: Job["role"], ticket?: string, avoid?: Job["target"]) {
+  const before = state.jobs.filter((j) => j.role === role && j.ticket === ticket);
+  const retries = before.length - 1 - before.findLastIndex((j) => j.state !== "failed");
+  state.jobs.push({ id: [ticket, role, before.length + 1].filter(Boolean).join("-"), role, state: "new", retries, fixRounds: state.tickets?.find((t) => t.key === ticket)?.rounds ?? 0,
     target: pickTarget(usableTargets(harnessOf(state), role, readModels()[role]), state.jobs, avoid), ...(ticket && { ticket }) });
 }
 
@@ -169,20 +176,6 @@ function workOf(run: Run, project: string, j: Job): Work {
   const h = run.started ? harnessOf(run.read()) : chosenHarness();
   if (h.worktrees === "script" && !existsSync(work.folder)) git(project, "worktree", "add", "--quiet", "--force", "--detach", work.folder);
   return work;
-}
-
-/** Removes the worktrees that the script made for jobs that are over. Submitted commits are kept by a ref. */
-function sweep(run: Run, project: string, jobs: Job[]) {
-  if (!existsSync(run.path("worktrees"))) return;
-  for (const id of readdirSync(run.path("worktrees"))) {
-    if (!jobs.some((j) => j.id === id && (j.state === "closed" || j.state === "failed"))) continue;
-    try {
-      try { git(project, "worktree", "remove", "--force", run.worktree(id)); } catch {
-        rmSync(run.worktree(id), { recursive: true, force: true, maxRetries: 3 });
-        git(project, "worktree", "prune");
-      }
-    } catch { /* a program still uses the folder. The next sweep gets it */ }
-  }
 }
 
 function stop(t: Ticket, why: string) {
@@ -231,12 +224,13 @@ function merge(run: Run, key: string) {
 }
 
 /** The dispatcher reports that an agent ended. What it handed in decides what happens next. */
-function finished(run: Run, id: string | undefined) {
+function finished(run: Run, id: string | undefined, usage: Usage = {}) {
   const ready = run.update((state): string | undefined => {
     const job = jobOf(state, id);
+    Object.assign(job, usage);
     if (job.state === "closed" || job.state === "failed") return;
     const submitted = job.state === "submitted";
-    job.state = submitted ? "closed" : "failed";
+    endJob(job, submitted ? "closed" : "failed");
     if (job.role === "tests") {
       if (submitted && !job.stuck) state.tests = "done";
       else if (submitted || state.jobs.filter((j) => j.role === "tests" && j.state === "failed").length >= MAX_FAILURES) {
@@ -309,8 +303,7 @@ function finish(run: Run) {
     const url = tool("gh", ["pr", "create", "--base", state.plan.base, "--head", state.branch, "--title", state.plan.title, "--body-file", run.path("body.md")], tree);
     done = `The pull request is open: ${url}`;
   }
-  run.update((s) => { s.done = done; });
-  git(state.project, "worktree", "remove", "--force", tree);
+  run.update((s) => { Object.assign(s, { done, finishedAt: new Date().toISOString() }); });
 }
 
 function pullRequestBody(run: Run, state: State) {
@@ -331,19 +324,6 @@ function pullRequestBody(run: Run, state: State) {
   ].join("\n\n");
 }
 
-function jobTable(jobs: Job[]) {
-  const minutes = (j: Job) => (j.startedAt && j.submittedAt ? `${((Date.parse(j.submittedAt) - Date.parse(j.startedAt)) / 60_000).toFixed(1)} min` : "-");
-  const result = (j: Job) => (j.stuck ? "stuck" : j.verdict ?? (j.state === "closed" ? "done" : j.state));
-  return `| Job | Model | Result | Time |\n|---|---|---|---|\n${jobs.map((j) => `| ${j.id} | ${j.target.model} | ${result(j)} | ${minutes(j)} |`).join("\n")}`;
-}
-
-function summary(state: State) {
-  return [
-    jobTable(state.jobs),
-    `| Ticket | State | Fix rounds |\n|---|---|---|\n${state.tickets.map((t) => `| ${t.key} | ${t.state} | ${t.rounds} |`).join("\n")}`,
-  ].join("\n\n");
-}
-
 function next(run: Run): string {
   run.update(schedule);
   let state = run.read();
@@ -352,7 +332,10 @@ function next(run: Run): string {
     finish(run);
     state = run.read();
   }
-  if (state.done) return `DONE. ${state.done}\n\nTell the user, with this summary. The user merges, not you.\n\n${summary(state)}`;
+  if (state.done) {
+    tidy(run, state.project); // a folder that is still in use goes with the next call, or with "clean"
+    return `DONE. ${state.done}\n\nTell the user, with this summary. The user merges, not you.\n\n${summary(run)}`;
+  }
   const fresh = state.jobs.filter((j) => j.state === "new");
   const running = state.jobs.filter((j) => j.state === "started" || j.state === "submitted");
   const h = harnessOf(state);
@@ -373,7 +356,7 @@ function next(run: Run): string {
     ...stopped.map((t) => `### ${t.key}\n\n${t.why}`),
     `To try again with the user's answer: ${command("retry", run.id, "<key>", '"<answer>"')}`,
     `To merge a ticket as it is, when the user says the review is wrong: ${command("accept", run.id, "<key>")}`,
-    summary(state),
+    summary(run),
   ].join("\n\n");
 }
 
@@ -426,6 +409,9 @@ async function work(run: Run, project: string, job: Job) {
     if (j.state === "new") j.state = "started";
   });
   await ended;
+  const record = (jobs: Job[]) => { Object.assign(jobOf({ jobs }, job.id), readUsage(run.path("logs", `${job.id}.log`))); };
+  if (run.started) run.update((s) => record(s.jobs));
+  else run.updatePlanChecks(record);
 }
 
 /** Runs one job. The next step is left to whoever asked for it. */
@@ -442,10 +428,6 @@ async function exec(run: Run, id: string | undefined): Promise<string> {
   return `${jobTable(run.planChecks())}\n\nThe agent's output: ${run.path("logs", `${job.id}.log`)}`;
 }
 
-function alive(pid: number) {
-  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
-}
-
 /** Does the dispatcher's work without an agent, until the run is done or the user has to decide. */
 async function drive(run: Run, dry: boolean): Promise<string> {
   const state = run.read();
@@ -457,7 +439,7 @@ async function drive(run: Run, dry: boolean): Promise<string> {
   }
   // Jobs that an earlier "run" left behind when it was interrupted.
   for (const j of state.jobs.filter((j) => j.role !== "plan-check" && (j.state === "started" || j.state === "submitted"))) {
-    const pid = Number(/^cli-(\d+)$/.exec(j.taskId ?? "")?.[1]);
+    const pid = pidOf(j);
     if (pid && alive(pid)) throw new Problem(`${j.id} still runs as process ${pid}. Wait until it ends. If that process is something else, run: ${command("finished", run.id, j.id)}`);
     finished(run, j.id);
   }
@@ -551,7 +533,7 @@ function submitPlanCheck(run: Run, id: string | undefined): string {
   if (verdict === "issues" && findings.length === 0) throw new Problem('The verdict is issues, but there is no numbered finding under "## Findings".');
   const vague = findings.filter((text) => !/^\s+Rule: *\S/m.test(text)).map((text) => text.split(".")[0]);
   if (vague.length > 0) throw new Problem(`These findings have no "Rule:" line that names the ticket and rule: ${vague.join(", ")}`);
-  run.updatePlanChecks((jobs) => { Object.assign(jobOf({ jobs }, id), { verdict, state: "closed", submittedAt: new Date().toISOString() }); });
+  run.updatePlanChecks((jobs) => { endJob(Object.assign(jobOf({ jobs }, id), { verdict, submittedAt: new Date().toISOString() }), "closed"); });
   return "ACCEPTED. End with the verdict and the number of findings. The planner reads your report.";
 }
 
@@ -688,25 +670,45 @@ function stuck(run: Run, id: string | undefined, why: string) {
 const HELP = `Usage: node factory.ts <command>
 
 Planner:    new <name> | check <run> | plan-check <run> | start <run>
-Dispatcher: next <run> | started <run> <job> <taskId> | finished <run> <job> | retry <run> <key> "<answer>" | accept <run> <key>
+Dispatcher: next <run> | started <run> <job> <taskId> | finished <run> <job> [--tokens <n>] [--cost-usd <n>] | retry <run> <key> "<answer>" | accept <run> <key>
 Agents:     begin <run> <job> | submit <run> <job> | stuck <run> <job> "<why>"
 No agent:   run <run> [--dry-run] | exec <run> <job>   (starts agents as processes, for the cli harness)
-Anyone:     summary <run>
+Anyone:     status <run> (or summary)   (progress, time and cost as markdown tables)
+            clean <run> [--purge]       (gives up a run that isn't done, and removes its worktrees and refs. --purge or --all: its folder too)
+            doctor                      (checks the installation)
 
 FACTORY_HARNESS or "harness" in ~/.factory/config.json chooses what starts the agents of new runs:
 ${Object.keys(HARNESSES).join(", ")}`;
 
+/** Tokens and cost that the dispatcher got from its harness. */
+function usageFrom(args: string[]): Usage {
+  const { values } = parseArgs({ args, options: { tokens: { type: "string" }, "cost-usd": { type: "string" } } });
+  const number = (name: "tokens" | "cost-usd") => {
+    const text = values[name];
+    if (text !== undefined && !/^\d+(\.\d+)?$/.test(text)) throw new Problem(`--${name} must be a number.`);
+    return text === undefined ? undefined : Number(text);
+  };
+  const [tokens, costUsd] = [number("tokens"), number("cost-usd")];
+  return { ...(tokens !== undefined && { tokens }), ...(costUsd !== undefined && { costUsd }) };
+}
+
 function main([name, id, ...rest]: string[]): string | Promise<string> {
+  if (name === "doctor" && !id) {
+    const { ok, text } = doctor();
+    if (!ok) process.exitCode = 1;
+    return text;
+  }
   if (!name || !id) return HELP;
   if (name === "new") return create(id);
   const run = new Run(id);
+  if (run.started && !["status", "summary", "clean"].includes(name)) run.refuseIfGivenUp();
   switch (name) {
     case "check": check(run, Run.forProject(process.cwd(), id.split("/")[1]!).project); return "The plan is complete.";
     case "plan-check": return planCheck(run);
     case "start": return start(run);
     case "next": return next(run);
     case "started": return started(run, rest[0], rest[1]);
-    case "finished": return finished(run, rest[0]);
+    case "finished": return finished(run, rest[0], usageFrom(rest.slice(1)));
     case "retry": return retry(run, rest[0], rest.slice(1).join(" "));
     case "accept": return accept(run, rest[0]);
     case "run":
@@ -716,13 +718,17 @@ function main([name, id, ...rest]: string[]): string | Promise<string> {
     case "begin": return begin(run, rest[0]);
     case "submit": return submit(run, rest[0]);
     case "stuck": return stuck(run, rest[0], rest.slice(1).join(" "));
-    case "summary": return !run.started && run.planChecks().length > 0 ? jobTable(run.planChecks()) : summary(run.read());
+    case "summary":
+    case "status": return summary(run);
+    case "clean":
+      if (rest.some((option) => option !== "--purge" && option !== "--all")) return HELP;
+      return clean(run, rest.length > 0);
     default: return HELP;
   }
 }
 
 try { console.log(await main(process.argv.slice(2))); } catch (error) {
-  if (!(error instanceof Problem)) throw error;
-  console.error(`PROBLEM: ${error.message}`);
+  if (!(error instanceof Problem || (error as NodeJS.ErrnoException).code?.startsWith("ERR_PARSE_ARGS"))) throw error;
+  console.error(`PROBLEM: ${(error as Error).message}`);
   process.exitCode = 1;
 }

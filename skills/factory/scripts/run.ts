@@ -37,7 +37,14 @@ export interface Ticket extends PlanTicket {
   why?: string;
 }
 
-export interface Job {
+/** Only known when an agent's program or the dispatcher reports it. */
+export interface Usage {
+  /** All tokens, including cached ones. */
+  tokens?: number;
+  costUsd?: number;
+}
+
+export interface Job extends Usage {
   id: string;
   role: Exclude<Role, "dispatch">;
   ticket?: string;
@@ -49,6 +56,12 @@ export interface Job {
   sha?: string;
   startedAt?: string;
   submittedAt?: string;
+  finishedAt?: string;
+  durationMs?: number;
+  /** Jobs just before this one, for the same work, that handed in nothing. */
+  retries?: number;
+  /** The fix round of its ticket that this job belongs to. */
+  fixRounds?: number;
 }
 
 export interface State {
@@ -62,6 +75,12 @@ export interface State {
   testsWhy?: string;
   tickets: Ticket[];
   jobs: Job[];
+  /** When the plan was begun, the run was started, and the last ticket and the feature tests were through. */
+  createdAt?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  /** When "clean" removed its worktrees and refs. A run that wasn't done is given up with that. */
+  cleanedAt?: string;
   done?: string;
 }
 
@@ -91,7 +110,7 @@ export class Run {
   readonly dir: string;
 
   constructor(id: string) {
-    if (!/^[\w.-]+\/[a-z0-9-]+$/.test(id)) throw new Problem(`"${id}" is not a run. Expected project/name, for example shop/gift-cards.`);
+    if (!/^(?!\.\.?\/)[\w.-]+\/[a-z0-9-]+$/.test(id)) throw new Problem(`"${id}" is not a run. Expected project/name, for example shop/gift-cards.`);
     this.id = id;
     this.dir = join(HOME, id);
   }
@@ -146,9 +165,15 @@ export class Run {
     this.locked(() => this.save("state", { ...state, jobs: this.planChecks().map((job) => (job.state === "closed" ? job : { ...job, state: "failed" })) }));
   }
 
+  /** After "clean", agents that still work must not change anything. */
+  refuseIfGivenUp(state = this.read()) {
+    if (state.cleanedAt && !state.done) throw new Problem(`Run ${this.id} was given up and cleaned. End your turn.`);
+  }
+
   update<T>(change: (state: State) => T): T {
     return this.locked(() => {
       const state = this.read();
+      this.refuseIfGivenUp(state);
       const result = change(state);
       this.save("state", state);
       return result;

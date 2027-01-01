@@ -49,18 +49,39 @@ You need T3 Code or [another harness](docs/design.md#harnesses), Git, Node.js 24
 ```bash
 git clone https://github.com/Nikodem5/ticket-factory
 cd ticket-factory
-npm run install:factory
+npm run setup
+npm run doctor
 ```
 
-This links the skill into `~/.agents/skills` (Pi and dsh), `~/.gemini/config/skills` (Gemini) and `~/.claude/skills` (Claude Code). Keep the cloned folder, because the links point to it. To remove the factory, delete the `factory` link in all three places.
+`setup` asks which harness and models you want, and where to link the skill: `~/.claude/skills` (Claude Code), `~/.gemini/config/skills` (Gemini), `~/.agents/skills` (Pi and dsh), or your own folder. Keep the cloned folder, because the links point to it. `doctor` checks the installation.
+
+With options it asks nothing, for example for Claude Code alone:
+
+```bash
+npm run setup -- --harness claude-code --preset claude-only --targets claude --yes
+```
+
+`npm run setup -- --help` lists all options, and `--uninstall` removes the links. `npm run install:factory` only links the skill in all three places and keeps the default settings.
 
 ## Models
 
-[`skills/factory/models.json`](skills/factory/models.json) lists the models of each role. To change a role, put your own list for it in `~/.factory/models.json`.
+[`skills/factory/models.json`](skills/factory/models.json) lists the models of each role. To change them, run `npm run setup`, or put your own list for a role in `~/.factory/models.json`. The presets are `multi`, `claude-only`, `gemini-only`, `deepseek-only` and `dsh-only`. With the last three, the same model writes and reviews the code.
 
 A role can have several models. New coding jobs go to the one that this run has used least, so three tickets at once run on three models. If an agent ends without handing in anything, the next one uses another model from the list.
 
 The planner is whatever model you start `/factory` with.
+
+## During and after a run
+
+The script is `skills/factory/scripts/factory.ts`. Run it with `node` in your project:
+
+| Command | What it does |
+|---|---|
+| `status <run>` | Shows progress, time, failures and, if known, cost, as markdown tables |
+| `clean <run>` | Gives up a run that isn't done, and removes its worktrees and refs. Keeps the feature branch and the run's records |
+| `clean <run> --purge` | Also deletes the run's folder in `~/.factory` |
+
+A finished run cleans up after itself.
 
 ## Tried so far
 
@@ -87,8 +108,7 @@ Costs are list prices. Most of the models ran on subscriptions.
 ## Next
 
 1. Measure the plan check in a real run: it worked well in [a separate test](docs/experiments/003-plan-checker.md). Then a cheaper test writer.
-2. `/factory-setup`: choose models and rules by answering questions, without editing files.
-3. `/factory-migrate`: rewrite a repository's existing issues as factory tickets.
+2. `/factory-migrate`: rewrite a repository's existing issues as factory tickets.
 
 [Suggest something else](https://github.com/Nikodem5/ticket-factory/issues/new/choose).
 

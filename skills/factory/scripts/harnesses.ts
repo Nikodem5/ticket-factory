@@ -43,8 +43,10 @@ export interface Harness {
   delegate(work: Work): string;
 }
 
-interface Config {
+export interface Config {
   harness?: string;
+  /** Folders besides the usual ones where "setup" linked skills. */
+  skillFolders?: string[];
   cli?: { commands?: Record<string, string[]>; timeoutMinutes?: number };
 }
 
@@ -157,7 +159,7 @@ export function harness(name: string): Harness {
   return HARNESSES[name]!;
 }
 
-function readConfig(): Config {
+export function readConfig(): Config {
   const file = join(HOME, "config.json");
   if (!existsSync(file)) return {};
   let config: Config | null;
@@ -192,7 +194,7 @@ const COMMANDS: Record<string, string[]> = {
   dsh: ["dsh", "--profile", "headless", "--permission-mode", "workspace-write", "--approval-policy", "never", "--add-dir", "{git}", "--add-dir", "{run}", "-"],
 };
 
-function commandTemplate(target: Target, role: Role): string[] | undefined {
+export function commandTemplate(target: Target, role: Role): string[] | undefined {
   const all = { ...COMMANDS, ...readConfig().cli?.commands };
   return [role, target.providerInstanceId].filter((name) => Object.hasOwn(all, name)).map((name) => all[name])[0];
 }
@@ -213,7 +215,7 @@ export const showCommand = ({ program, args, cwd, input }: CliCommand) =>
   `cd ${JSON.stringify(cwd)}\n${[program, ...args].map((part) => (/^[\w./:@=-]+$/.test(part) ? part : JSON.stringify(part))).join(" ")}${input ? `\nstdin: ${JSON.stringify(input)}` : ""}`;
 
 /** The full path of a program. Windows needs it to tell real programs from .cmd files, which only a shell can start. */
-function locate(program: string): string {
+export function locate(program: string): string {
   const endings = process.platform === "win32" ? [".exe", ".cmd", ".bat", ""] : [""];
   const folders = /[\\/]/.test(program) ? [""] : (process.env.PATH ?? "").split(delimiter).filter(Boolean);
   for (const folder of folders) for (const ending of endings) {
