@@ -22,7 +22,7 @@ A plugin for the DeepSeek Harness with two packages, 47,000 lines of JavaScript 
 | Type check, lint | **none**. esbuild removes the types without checking them |
 
 - The full test run is sensitive to load. Starting every part at once made one terminal test fail. Running all test files and smoke scripts from one queue, 8 at a time, had no failures and took 77 s on 16 cores.
-- **Run one arm at a time.** In task 1 they overlapped. The same full run took 213 s instead of 72 s, and timing tests that had nothing to do with the change failed twice.
+- **Run one arm at a time.** In the pilot of task 1 they overlapped. The same full run took 213 s instead of 72 s, and timing tests that had nothing to do with the change failed twice.
 
 The full run that tasks 2 and 3 should use as `verify`: build first, then take every `tests/*.test.mjs` and `smoke-*.mjs` of both packages and the root from one queue, 8 at a time, the slowest first (`host-races`, `runtime`, `git-tools-routes`, `host-hardening`, `host-protocol`, `store`). It fails if any file fails, and must report 1,081 passing tests on the project as it is.
 
@@ -40,8 +40,8 @@ Each arm gets its own clone of the same commit, with pushing switched off.
 2. The separate check is written before any arm runs, and it must fail on the project as it is. Agents aren't told about it.
 3. The check goes through the page, the HTTP routes or another public interface, because each arm names its parts differently.
 4. What the task leaves open is recorded, not scored.
-5. Someone who hasn't seen the check should write the plan. That wasn't so in task 1.
-6. The check needs cases that a good solution can fail. In task 1 every arm passed all 20, so it couldn't tell them apart. Before tasks 2 and 3 run, give the task to one agent as a trial: if it passes everything, the check is too easy.
+5. Someone who hasn't seen the check should write the plan. That wasn't so in the pilot of task 1, but in the rerun.
+6. The check needs cases that a good solution can fail. In both runs of task 1 every arm passed all 20, so it couldn't tell them apart. Before tasks 2 and 3 run, give the task to one agent as a trial: if it passes everything, the check is too easy.
 7. Keep the check and the scripts outside this repository until all arms are finished, because the agents can read it.
 
 ## Task 1: quick open goes to a line
