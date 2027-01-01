@@ -3,9 +3,30 @@
 [![check](https://github.com/Nikodem5/ticket-factory/actions/workflows/check.yml/badge.svg)](https://github.com/Nikodem5/ticket-factory/actions/workflows/check.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Turns an idea into a reviewed pull request. You answer questions and decide the structure, and a team of coding agents does the rest. It runs in [T3 Code](https://t3.codes), because each role uses a different model. [Other harnesses](docs/design.md#harnesses) work too, but are only tested with scripted agents.
+Turns an idea into a reviewed pull request. You answer questions and approve a plan. Then a team of coding agents writes tests, builds the tickets and reviews them, each role with its own model, while a script decides every step. It needs Node.js 24 and has no dependencies.
 
-**Status:** first version, tried live on one toy project and one real feature. See [what is tested](#tried-so-far).
+**Status:** early. Tried live in [T3 Code](https://t3.codes) on one toy project and one real feature. The other harnesses are only tested with scripted agents. See [what is tested](#tried-so-far).
+
+## Quickstart
+
+You need [Node.js](https://nodejs.org) 24 or newer, Git, one of the [harnesses](#harnesses) below, and the [GitHub CLI](https://cli.github.com) for issues and pull requests.
+
+```bash
+npm i -g ticket-factory
+ticket-factory setup
+ticket-factory doctor
+```
+
+`setup` asks which harness and models you want and where to link the skill. `doctor` checks the installation. Then type `/factory` and your idea in your project.
+
+Or from a clone, which you have to keep, because the links point to it:
+
+```bash
+git clone https://github.com/Nikodem5/ticket-factory
+cd ticket-factory
+npm run setup
+npm run doctor
+```
 
 ## Why
 
@@ -30,8 +51,8 @@ flowchart TD
   pr --> you2([You merge])
 ```
 
-1. Type `/factory` and your idea in a new thread. The **planner** asks questions in rounds, shows the options for the structure, and writes the tickets. A **plan checker** then looks for gaps in the plan, unless you skip it. Nothing is built before you approve the plan.
-2. The planner opens a new thread for the **dispatcher** and is finished.
+1. Type `/factory` and your idea in a new chat. The **planner** asks questions in rounds, shows the options for the structure, and writes the tickets. A **plan checker** then looks for gaps in the plan, unless you skip it. Nothing is built before you approve the plan.
+2. The planner hands over to the **dispatcher**, which starts the agents that the script names. In T3 Code that is a cheap model in a new thread.
 3. The **test writer** writes tests for every ticket and for the whole feature.
 4. **Coders** build the tickets, up to three at a time, each in its own worktree.
 5. A new **reviewer** checks each ticket. A bug counts only with a test that proves it.
@@ -42,46 +63,54 @@ If a ticket still has a proven bug after two fix rounds, or an agent says it can
 
 The [design page](docs/design.md) gives the reason for each of these choices, and the [glossary](GLOSSARY.md) defines the words.
 
-## Set up
+## Harnesses
 
-You need T3 Code or [another harness](docs/design.md#harnesses), Git, Node.js 24 or newer, and the [GitHub CLI](https://cli.github.com) for issues and pull requests.
+A harness is the program that runs the agents. The steps are the same in all of them.
+
+| Harness | `--harness` | Who starts the agents | Models | Tried with real agents |
+|---|---|---|---|---|
+| [T3 Code](https://t3.codes) (default) | `t3-code` | a cheap model in a new thread | any mix of providers | yes |
+| Claude Code | `claude-code` | your session | Opus, Sonnet, Haiku | no |
+| Antigravity | `antigravity` | your session | Gemini Flash Lite, Flash, Pro | no |
+| DeepSeek Harness | `dsh` | your session | the one of your session, or listed `dsh` models | no |
+| Direct CLI | `cli` | the script, without a model | any mix of `claude`, `pi`, `agy` and `dsh` | no |
+
+Your session costs more as a dispatcher than a cheap model in a new thread, because it rereads the planning chat. Direct CLI costs nothing for that. The [design page](docs/design.md#harnesses) has the details and the settings.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `ticket-factory setup` | Chooses harness, models and links. `--help` lists the options, `--uninstall` removes the links |
+| `ticket-factory doctor` | Checks the installation |
+| `ticket-factory status <run>` | Shows progress, time, failures and, if known, cost, as markdown tables |
+| `ticket-factory clean <run>` | Gives up a run that isn't done, and removes its worktrees and refs. Keeps the feature branch and the run's records. `--purge` deletes those records too |
+| `ticket-factory plan-check <run>` | Prints how to start an agent that looks for gaps in the plan. The planner does this for you |
+| `ticket-factory run <run>` | Starts all agents of an approved run, with the `cli` harness. `--dry-run` only shows the commands |
+
+A run is named `project/name`, for example `shop/gift-cards`. Use the last four in your project. `ticket-factory --help` lists the rest. In a clone, use `npm run setup`, `npm run doctor` and `node <clone>/bin/ticket-factory.mjs <command>`.
+
+With options, `setup` asks nothing, for example for Claude Code alone:
 
 ```bash
-git clone https://github.com/Nikodem5/ticket-factory
-cd ticket-factory
-npm run setup
-npm run doctor
+ticket-factory setup --harness claude-code --preset claude-only --targets claude --yes
 ```
 
-`setup` asks which harness and models you want, and where to link the skill: `~/.claude/skills` (Claude Code), `~/.gemini/config/skills` (Gemini), `~/.agents/skills` (Pi and dsh), or your own folder. Keep the cloned folder, because the links point to it. `doctor` checks the installation.
+It can link the skill into `~/.claude/skills` (Claude Code), `~/.gemini/config/skills` (Gemini), `~/.agents/skills` (Pi and dsh), or your own folder.
 
-With options it asks nothing, for example for Claude Code alone:
+### Update and remove
 
-```bash
-npm run setup -- --harness claude-code --preset claude-only --targets claude --yes
-```
-
-`npm run setup -- --help` lists all options, and `--uninstall` removes the links. `npm run install:factory` only links the skill in all three places and keeps the default settings.
+- **Update:** `npm i -g ticket-factory@latest`, then `ticket-factory doctor`. The npm version runs from a copy in `~/.factory/.package`, which the next `ticket-factory` command refreshes. Don't edit that copy.
+- **npx:** `npx ticket-factory setup` works too, and its links stay. But there is no `ticket-factory` command afterwards, so a global install is better.
+- **Remove:** `ticket-factory setup --uninstall`, then `npm rm -g ticket-factory`. Your settings and runs stay in `~/.factory`.
 
 ## Models
 
-[`skills/factory/models.json`](skills/factory/models.json) lists the models of each role. To change them, run `npm run setup`, or put your own list for a role in `~/.factory/models.json`. The presets are `multi`, `claude-only`, `gemini-only`, `deepseek-only` and `dsh-only`. With the last three, the same model writes and reviews the code.
+[`models.json`](skills/factory/models.json) lists the models of each role. To change them, run `setup` again, or put your own list for a role in `~/.factory/models.json`. The presets are `multi`, `claude-only`, `gemini-only`, `deepseek-only` and `dsh-only`. With the last three, the same model writes and reviews the code.
 
 A role can have several models. New coding jobs go to the one that this run has used least, so three tickets at once run on three models. If an agent ends without handing in anything, the next one uses another model from the list.
 
 The planner is whatever model you start `/factory` with.
-
-## During and after a run
-
-The script is `skills/factory/scripts/factory.ts`. Run it with `node` in your project:
-
-| Command | What it does |
-|---|---|
-| `status <run>` | Shows progress, time, failures and, if known, cost, as markdown tables |
-| `clean <run>` | Gives up a run that isn't done, and removes its worktrees and refs. Keeps the feature branch and the run's records |
-| `clean <run> --purge` | Also deletes the run's folder in `~/.factory` |
-
-A finished run cleans up after itself.
 
 ## Tried so far
 
@@ -105,18 +134,12 @@ Costs are list prices. Most of the models ran on subscriptions.
 | Parallel coders | live, on the toy project only |
 | Plan check, fix rounds, tickets that don't fit together, stopping for the user | with scripted agents only |
 
-## Next
-
-1. Measure the plan check in a real run: it worked well in [a separate test](docs/experiments/003-plan-checker.md). Then a cheaper test writer.
-2. `/factory-migrate`: rewrite a repository's existing issues as factory tickets.
-
-[Suggest something else](https://github.com/Nikodem5/ticket-factory/issues/new/choose).
-
 ## Documentation
 
 - [Design](docs/design.md): the reason for each choice, and the limits
 - [Experiments](docs/experiments/README.md): what was measured, and how
-- [Glossary](GLOSSARY.md)
+- [Next steps](docs/next-steps.md): what could come next, and what is still open
+- [Glossary](GLOSSARY.md): the words this project uses
 - [Changelog](CHANGELOG.md)
 
 ## Contributing

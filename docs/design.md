@@ -25,7 +25,7 @@ A harness is the program that runs the agents. The script decides the same steps
 | `dsh` | your session | `subagent`, or `dsh --profile headless` | the script | the one of your session, unless you list `dsh` models |
 | `cli` | none, the script does it | `claude -p`, `pi -p`, `agy --print`, `dsh --profile headless` | the script | as in `models.json`. `dsh` uses the model of its profile |
 
-Choose one for new runs with `npm run setup`, with `FACTORY_HARNESS`, or in `~/.factory/config.json`. The environment wins. A run keeps the harness it started with, because its jobs already have models that fit.
+Choose one for new runs with `ticket-factory setup` (`npm run setup` in a clone), with `FACTORY_HARNESS`, or in `~/.factory/config.json`. The environment wins. A run keeps the harness it started with, because its jobs already have models that fit.
 
 ```json
 {
@@ -44,6 +44,16 @@ With `cli`, `run <run>` starts all agents and returns when the run is done or yo
 - **A dispatcher in your session costs more than a cheap model in a new one**, because it rereads the planning chat with every call. `cli` costs nothing for dispatching.
 - **Every agent needs to write outside its worktree**: to the run's folder and, for commits, to the project's Git folder. The shipped commands allow that and never switch off permission checks. An agent that isn't allowed to do something hands in nothing, and its log says why.
 - **The script removes the worktrees it makes** as soon as a job is over, including work that was never handed in. Submitted commits stay under `refs/factory/` until the run is done.
+
+## Installing from npm
+
+Node.js runs TypeScript directly, but refuses to inside `node_modules`. Agents start the script through the linked skill, so a wrapper alone wouldn't help them. So [`ticket-factory`](../bin/ticket-factory.mjs) keeps a copy of `skills/` in `~/.factory/.package`, and the links point there. It compares the files with every command and replaces those that differ.
+
+- **It needs no build**, and the published files are the ones in the repository.
+- **The links outlive the package**, also when `npx` empties its cache.
+- **The copy can be old.** After an update, agents use the old files until the next `ticket-factory` command. A run that is still going gets the new ones in the middle, as it would after `git pull` in a clone.
+
+A clone runs in place and makes no copy.
 
 ## Cleaning up
 

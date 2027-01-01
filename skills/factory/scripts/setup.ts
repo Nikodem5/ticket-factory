@@ -2,7 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -10,6 +10,9 @@ import { chosenHarness, commandTemplate, harness, HARNESSES, locate, readConfig,
 import { HOME, Problem, readModels, type Role, type Target } from "./run.ts";
 
 const SKILLS = resolve(import.meta.dirname, "..", "..");
+/** An npm install runs from a copy in ~/.factory/.package, see bin/ticket-factory.mjs. */
+const INSTALLED = basename(resolve(SKILLS, "..")) === ".package";
+const SETUP = INSTALLED ? "ticket-factory setup" : "npm run setup";
 const ROLES: Role[] = ["plan-check", "dispatch", "tests", "code", "review"];
 const CONFIG = join(HOME, "config.json");
 const MODELS = join(HOME, "models.json");
@@ -284,13 +287,13 @@ function checkAgents(): Row[] {
 }
 
 function checkSkills(folders: string[]): Row[] {
-  const details: Record<Link, Row | undefined> = { none: undefined, ok: ["pass", "", "linked"], broken: ["fail", "", "the link leads nowhere. Run: npm run setup"],
+  const details: Record<Link, Row | undefined> = { none: undefined, ok: ["pass", "", "linked"], broken: ["fail", "", `the link leads nowhere. Run: ${SETUP}`],
     elsewhere: ["warn", "", "leads to another copy of the factory"], folder: ["warn", "", "is a folder and not a link, so it doesn't update"] };
   const rows = folders.flatMap((folder) => skillNames().flatMap((skill): Row[] => {
     const detail = details[linkState(join(folder, skill), skill)];
     return detail ? [[detail[0], `skill ${skill}`, `${detail[2]}: ${join(folder, skill)}`]] : [];
   }));
-  return rows.some(([, what]) => what === "skill factory") ? rows : [...rows, ["fail", "skill factory", "not linked anywhere. Run: npm run setup"]];
+  return rows.some(([, what]) => what === "skill factory") ? rows : [...rows, ["fail", "skill factory", `not linked anywhere. Run: ${SETUP}`]];
 }
 
 export function doctor(targets?: string[]): { ok: boolean; text: string } {
@@ -321,7 +324,7 @@ export function doctor(targets?: string[]): { ok: boolean; text: string } {
 
 // ---------------------------------------------------------------- command line
 
-const HELP = `Usage: npm run setup -- [options]
+const HELP = `Usage: ${SETUP}${INSTALLED ? "" : " --"} [options]
 
 Without options it asks. With some, it asks for the rest. Without a terminal or with --yes, it asks nothing and leaves the rest as it is.
 

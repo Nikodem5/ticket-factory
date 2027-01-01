@@ -1,0 +1,54 @@
+# Next steps
+
+What could come after 0.2.0. Nothing here is built or promised, and the order within a section means nothing. As the [main rule](../CONTRIBUTING.md#the-main-rule) says, a change needs a problem from a real run, and a claim needs an [experiment](experiments/README.md).
+
+## First: measure what is there
+
+The plan checker, the other harnesses and the fix rounds have only run with scripted agents. Real runs with them come before new features, because their numbers decide which ideas below are worth it.
+
+## Light and full mode
+
+The full factory is too much for a small change. In [experiment 002](experiments/002-first-real-feature.md) the test writer took 40% of the money, partly because it writes a throwaway solution to try its tests on. A small ticket cost as much to review as a large one.
+
+- **Light mode** for small changes and refactorings: one ticket, no throwaway solution, perhaps a cheaper reviewer or no separate test writer.
+- **Full mode** stays as it is, for features with several tickets or surprising rules.
+- **Open:** who chooses the mode, and how many more bugs get through in light mode. Compare both on the same feature before one becomes the default.
+
+## Checks for more kinds of work
+
+"A test that fails" is a good proof for logic, but not for everything.
+
+- **User interfaces:** run the feature in a browser, for example with Playwright, and attach screenshots as proof for the reviewer and for you.
+- **Refactoring:** first write tests that record what the code does now, and require that they pass before and after. Today the script refuses ticket tests that pass before the feature exists, so this needs its own kind of ticket.
+- These should be plugins that a plan asks for. The script still decides if they pass.
+
+## Existing projects and monorepos
+
+- **Start from your current branch.** With an `origin` remote, a run always starts from `origin/<base>`, so it can't build on local commits or on a branch in review.
+- **`verify` per ticket.** In a monorepo, every ticket runs the checks of the whole project. A ticket could name the checks of its package, and the whole project is checked once at the end.
+- **Local first.** `"github": false` already works without issues and a pull request, but each plan has to say so. It could be a setting, or the default.
+
+## Long runs in a terminal
+
+These are for the `cli` harness, where no app shows what happens.
+
+- **Live dashboard:** tickets, agents, time and cost while `run` works. Today you call `status` in a second terminal.
+- **`resume`:** continue after a crash or restart. Today you repeat `run`, and an agent that was interrupted loses its work.
+
+## Cost
+
+- **Read tokens and cost from each program:** `claude`, `dsh`, `pi` and `agy`. Today the script understands the JSON result of `claude -p --output-format json` and one simple format of its own. Everything else shows as unknown.
+- **Budget limit:** stop and ask before a run costs more than you allowed. This needs the numbers above first, because a limit that misses half of the agents is worse than none.
+
+## More skills and presets
+
+- **`/factory-migrate`:** rewrite a repository's existing issues as factory tickets.
+- **Maintenance:** sort incoming issues, and turn a bug report into a small run.
+- **Cheaper presets:** Kimi, Qwen, and models through OpenRouter. Each needs at least one real run before it ships.
+
+## Showing it
+
+- A 30-second video or GIF of one run, from the idea to the pull request.
+- A chart that compares the factory with one large model that builds the same feature alone. That baseline is still missing, so nothing here claims that the factory is cheaper.
+
+[Suggest something else](https://github.com/Nikodem5/ticket-factory/issues/new/choose).

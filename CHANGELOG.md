@@ -4,8 +4,13 @@ Changes that users will notice. The format follows [Keep a Changelog](https://ke
 
 ## Unreleased
 
+## 0.2.0
+
+The first version on npm.
+
 ### Added
 
+- `npm i -g ticket-factory`, and a `ticket-factory` command for setup, doctor and everything that you run by hand
 - `/factory`: plan a feature with an agent, then let others write tests, build and review it
 - A plan checker looks for gaps in the plan before you approve it. You can skip it
 - Other harnesses than T3 Code: Claude Code, Antigravity, dsh, or command line agents without a dispatcher. Choose one with `FACTORY_HARNESS` or in `~/.factory/config.json`
