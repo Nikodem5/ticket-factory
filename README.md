@@ -18,6 +18,7 @@ So here a script does the looking after, and a different model reviews every tic
 ```mermaid
 flowchart TD
   you([You]) <-->|questions, structure| planner[Planner]
+  planner <-->|plan, findings| checker[Plan checker]
   planner -->|approved plan| dispatcher[Dispatcher + script]
   dispatcher --> tests[Test writer]
   tests -->|ticket tests| coders[Coders, up to 3 at once]
@@ -29,7 +30,7 @@ flowchart TD
   pr --> you2([You merge])
 ```
 
-1. Type `/factory` and your idea in a new thread. The **planner** asks questions in rounds, shows the options for the structure, and writes the tickets. Nothing starts before you approve them.
+1. Type `/factory` and your idea in a new thread. The **planner** asks questions in rounds, shows the options for the structure, and writes the tickets. A **plan checker** then looks for gaps in the plan, unless you skip it. Nothing is built before you approve the plan.
 2. The planner opens a new thread for the **dispatcher** and is finished.
 3. The **test writer** writes tests for every ticket and for the whole feature.
 4. **Coders** build the tickets, up to three at a time, each in its own worktree.
@@ -81,11 +82,11 @@ Costs are list prices. Most of the models ran on subscriptions.
 |---|---|
 | Planner's handover, issues, test writing, coding, reviews, merging, the pull request | live |
 | Parallel coders | live, on the toy project only |
-| Fix rounds, tickets that don't fit together, stopping for the user | with scripted agents only |
+| Plan check, fix rounds, tickets that don't fit together, stopping for the user | with scripted agents only |
 
 ## Next
 
-1. One improvement: a check of the plan, which worked well in [a separate test](docs/experiments/003-plan-checker.md), or a cheaper test writer.
+1. Measure the plan check in a real run: it worked well in [a separate test](docs/experiments/003-plan-checker.md). Then a cheaper test writer.
 2. `/factory-setup`: choose models and rules by answering questions, without editing files.
 3. `/factory-migrate`: rewrite a repository's existing issues as factory tickets.
 
