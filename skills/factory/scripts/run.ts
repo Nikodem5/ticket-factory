@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync
 import { homedir } from "node:os";
 import { basename, join, posix } from "node:path";
 
-export type Role = "dispatch" | "tests" | "code" | "review";
+export type Role = "plan-check" | "dispatch" | "tests" | "code" | "review";
 
 export interface Target { providerInstanceId: string; model: string; options?: Record<string, string | boolean> }
 
@@ -44,7 +44,7 @@ export interface Job {
   target: Target;
   state: "new" | "started" | "submitted" | "closed" | "failed";
   taskId?: string;
-  verdict?: "pass" | "bugs";
+  verdict?: "pass" | "bugs" | "issues";
   stuck?: string;
   sha?: string;
   startedAt?: string;
@@ -115,13 +115,43 @@ export class Run {
     return JSON.parse(readFileSync(this.path("state.json"), "utf8"));
   }
 
-  write(state: State) {
-    writeFileSync(this.path("state.tmp"), JSON.stringify(state, null, 2));
-    renameSync(this.path("state.tmp"), this.path("state.json"));
+  private save(name: string, data: unknown) {
+    writeFileSync(this.path(`${name}.tmp`), JSON.stringify(data, null, 2));
+    renameSync(this.path(`${name}.tmp`), this.path(`${name}.json`));
+  }
+
+  /** Plan checks come before there is a state. "start" copies them into it. */
+  planChecks(): Job[] {
+    const file = this.path("plan-checks.json");
+    return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
+  }
+
+  updatePlanChecks<T>(change: (jobs: Job[]) => T): T {
+    return this.locked(() => {
+      if (this.started) throw new Problem(`Run ${this.id} has started, so its plan is fixed.`);
+      const jobs = this.planChecks();
+      const result = change(jobs);
+      this.save("plan-checks", jobs);
+      return result;
+    });
+  }
+
+  /** Creates the state. A plan check that hasn't handed in by now no longer counts. */
+  begin(state: Omit<State, "jobs">) {
+    this.locked(() => this.save("state", { ...state, jobs: this.planChecks().map((job) => (job.state === "closed" ? job : { ...job, state: "failed" })) }));
+  }
+
+  update<T>(change: (state: State) => T): T {
+    return this.locked(() => {
+      const state = this.read();
+      const result = change(state);
+      this.save("state", state);
+      return result;
+    });
   }
 
   /** Several agents call the script at once, so every change happens under a lock. Keep `change` fast. */
-  update<T>(change: (state: State) => T): T {
+  private locked<T>(change: () => T): T {
     const lock = this.path("lock");
     for (let tries = 0; ; tries++) {
       try { mkdirSync(lock); break; } catch {
@@ -130,12 +160,7 @@ export class Run {
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
       }
     }
-    try {
-      const state = this.read();
-      const result = change(state);
-      this.write(state);
-      return result;
-    } finally { rmdirSync(lock); }
+    try { return change(); } finally { rmdirSync(lock); }
   }
 
   /** Project-relative paths of the test files in one suite. */
