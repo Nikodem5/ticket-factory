@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 const source = resolve(import.meta.dirname, "..");
-// Pi, Gemini and Claude Code each have their own folder. Gemini ignores ~/.agents/skills.
+// Pi and dsh read ~/.agents. Gemini with Antigravity, and Claude Code, have their own folder and ignore it.
 for (const agent of [".agents", ".gemini/config", ".claude"]) {
   const folder = join(homedir(), agent, "skills");
   const link = join(folder, "factory");

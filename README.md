@@ -3,7 +3,7 @@
 [![check](https://github.com/Nikodem5/ticket-factory/actions/workflows/check.yml/badge.svg)](https://github.com/Nikodem5/ticket-factory/actions/workflows/check.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Turns an idea into a reviewed pull request. You answer questions and decide the structure, and a team of coding agents does the rest. It runs in [T3 Code](https://t3.codes), because each role uses a different model.
+Turns an idea into a reviewed pull request. You answer questions and decide the structure, and a team of coding agents does the rest. It runs in [T3 Code](https://t3.codes), because each role uses a different model. [Other harnesses](docs/design.md#harnesses) work too, but are only tested with scripted agents.
 
 **Status:** first version, tried live on one toy project and one real feature. See [what is tested](#tried-so-far).
 
@@ -18,6 +18,7 @@ So here a script does the looking after, and a different model reviews every tic
 ```mermaid
 flowchart TD
   you([You]) <-->|questions, structure| planner[Planner]
+  planner <-->|plan, findings| checker[Plan checker]
   planner -->|approved plan| dispatcher[Dispatcher + script]
   dispatcher --> tests[Test writer]
   tests -->|ticket tests| coders[Coders, up to 3 at once]
@@ -29,7 +30,7 @@ flowchart TD
   pr --> you2([You merge])
 ```
 
-1. Type `/factory` and your idea in a new thread. The **planner** asks questions in rounds, shows the options for the structure, and writes the tickets. Nothing starts before you approve them.
+1. Type `/factory` and your idea in a new thread. The **planner** asks questions in rounds, shows the options for the structure, and writes the tickets. A **plan checker** then looks for gaps in the plan, unless you skip it. Nothing is built before you approve the plan.
 2. The planner opens a new thread for the **dispatcher** and is finished.
 3. The **test writer** writes tests for every ticket and for the whole feature.
 4. **Coders** build the tickets, up to three at a time, each in its own worktree.
@@ -43,7 +44,7 @@ The [design page](docs/design.md) gives the reason for each of these choices, an
 
 ## Set up
 
-You need T3 Code, Git, Node.js 24 or newer, and the [GitHub CLI](https://cli.github.com) for issues and pull requests.
+You need T3 Code or [another harness](docs/design.md#harnesses), Git, Node.js 24 or newer, and the [GitHub CLI](https://cli.github.com) for issues and pull requests.
 
 ```bash
 git clone https://github.com/Nikodem5/ticket-factory
@@ -51,7 +52,7 @@ cd ticket-factory
 npm run install:factory
 ```
 
-This links the skill into `~/.agents/skills` (Pi), `~/.gemini/config/skills` (Gemini) and `~/.claude/skills` (Claude Code). Keep the cloned folder, because the links point to it. To remove the factory, delete the `factory` link in all three places.
+This links the skill into `~/.agents/skills` (Pi and dsh), `~/.gemini/config/skills` (Gemini) and `~/.claude/skills` (Claude Code). Keep the cloned folder, because the links point to it. To remove the factory, delete the `factory` link in all three places.
 
 ## Models
 
@@ -81,11 +82,11 @@ Costs are list prices. Most of the models ran on subscriptions.
 |---|---|
 | Planner's handover, issues, test writing, coding, reviews, merging, the pull request | live |
 | Parallel coders | live, on the toy project only |
-| Fix rounds, tickets that don't fit together, stopping for the user | with scripted agents only |
+| Plan check, fix rounds, tickets that don't fit together, stopping for the user | with scripted agents only |
 
 ## Next
 
-1. One improvement: a check of the plan, which worked well in [a separate test](docs/experiments/003-plan-checker.md), or a cheaper test writer.
+1. Measure the plan check in a real run: it worked well in [a separate test](docs/experiments/003-plan-checker.md). Then a cheaper test writer.
 2. `/factory-setup`: choose models and rules by answering questions, without editing files.
 3. `/factory-migrate`: rewrite a repository's existing issues as factory tickets.
 
