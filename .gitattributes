@@ -1,0 +1,2 @@
+# A published #! line must not end in CRLF, also when packed on Windows.
+bin/* text eol=lf

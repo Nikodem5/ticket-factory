@@ -24,6 +24,7 @@ npm test        # whole runs with scripted agents; free, needs no T3 Code
 |---|---|
 | `skills/factory/` | The planner's skill, the script and the list of models |
 | `skills/factory-*/` | One skill for each other role |
+| `bin/` | The `ticket-factory` command |
 | `test/` | Tests that play every agent in a small real project |
 | `docs/` | [Design](docs/design.md) and [experiments](docs/experiments/README.md) |
 | `GLOSSARY.md` | The words this project uses. Use them in code, skills, docs and issues |

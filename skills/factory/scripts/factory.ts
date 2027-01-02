@@ -2,7 +2,12 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { git, matches, pickTarget, planProblems, Problem, readModels, Run, sh, tail, tool, type Job, type State, type Ticket } from "./run.ts";
+import { parseArgs } from "node:util";
+import { alive, clean, pidOf, sweep, tidy } from "./cleanup.ts";
+import { chosenHarness, cliCommand, harness, showCommand, startCli, HARNESSES, usableTargets, type Work } from "./harnesses.ts";
+import { endJob, jobTable, readUsage, summary } from "./metrics.ts";
+import { git, matches, pickTarget, planProblems, Problem, readModels, Run, sh, tail, tool, type Job, type State, type Ticket, type Usage } from "./run.ts";
+import { doctor } from "./setup.ts";
 
 const MAX_FIX_ROUNDS = 2;
 const MAX_FAILURES = 2;
@@ -20,7 +25,14 @@ function find<T>(item: T | undefined, what: string): T {
   return item;
 }
 const ticketOf = (state: State, key: string | undefined) => find(state.tickets.find((t) => t.key === key), `Ticket "${key}"`);
-const jobOf = (state: State, id: string | undefined) => find(state.jobs.find((j) => j.id === id), `Job "${id}"`);
+const jobOf = ({ jobs }: Pick<State, "jobs">, id: string | undefined) => find(jobs.find((j) => j.id === id), `Job "${id}"`);
+
+/** A job of a started run. Its plan is fixed, so a plan checker can't do anything anymore. */
+function agentJob(state: State, id: string | undefined) {
+  const job = jobOf(state, id);
+  if (job.role === "plan-check") throw new Problem("The run has started, so its plan is fixed. End your turn.");
+  return job as Job & { role: Exclude<Job["role"], "plan-check"> };
+}
 
 // ---------------------------------------------------------------- planning
 
@@ -28,6 +40,7 @@ function create(name: string) {
   const { run } = Run.forProject(process.cwd(), name);
   if (existsSync(run.dir)) throw new Problem(`Run ${run.id} already exists in ${run.path()}. Choose another name.`);
   mkdirSync(run.path("plan"), { recursive: true });
+  writeFileSync(run.path("created"), new Date().toISOString());
   const example = { title: "", base: "main", github: true, setup: null, verify: [], test: "",
     tickets: [{ key: "foundation", title: "", files: [], blockedBy: [] }] };
   writeFileSync(run.path("plan", "plan.json"), JSON.stringify(example, null, 2));
@@ -41,39 +54,74 @@ function check(run: Run, project: string) {
   return plan;
 }
 
+const hasRemote = (project: string) => git(project, "remote").split("\n").includes("origin");
+
+/** What the feature branch starts from, as new as the remote has it. */
+function baseOf(project: string, base: string) {
+  if (!hasRemote(project)) return base;
+  git(project, "fetch", "--quiet", "origin");
+  return `origin/${base}`;
+}
+
+/** Hands out a new plan check. An earlier one that handed in nothing is given up, and another model is used if there is one. */
+function planCheck(run: Run) {
+  const { project } = Run.forProject(process.cwd(), run.id.split("/")[1]!);
+  const sha = git(project, "rev-parse", "--verify", `${baseOf(project, check(run, project).base)}^{commit}`);
+  const h = chosenHarness();
+  const { job, lost } = run.updatePlanChecks((jobs) => {
+    const lost = jobs.find((j) => j.state === "new" || j.state === "started");
+    if (lost) endJob(lost, "failed");
+    addJob({ jobs, harness: h.name }, "plan-check", undefined, lost?.target);
+    return { job: Object.assign(jobs.at(-1)!, { sha }), lost };
+  });
+  return [
+    ...(lost ? [`${lost.id} handed in nothing and no longer counts.`] : []),
+    `${h.how[0]!.toUpperCase()}${h.how.slice(1)}:`,
+    h.delegate(workOf(run, project, job)),
+    `Then end your turn. When the agent ends, run this to see its verdict:\n\n${command("summary", run.id)}`,
+    `With "pass" or "issues", read the report: ${run.path("reports", `${job.id}.md`)}\nWith anything else, the agent handed in nothing. Start another one: ${command("plan-check", run.id)}`,
+  ].join("\n\n");
+}
+
+function planCheckLine(state: State) {
+  const last = state.jobs.filter((j) => j.role === "plan-check").pop();
+  if (!last) return "Plan check: skipped.";
+  return `Plan check: ${last.id}, ${last.verdict ?? "handed in nothing"}.`;
+}
+
 function start(run: Run) {
   const { project } = Run.forProject(process.cwd(), run.id.split("/")[1]!);
   if (!run.started) {
+    const h = chosenHarness();
+    const models = readModels();
+    for (const role of ["tests", "code", "review"] as const) usableTargets(h, role, models[role]); // better now than halfway
     const plan = check(run, project);
-    const remote = git(project, "remote").split("\n").includes("origin");
-    if (plan.github && !remote) throw new Problem('The project has no "origin" remote. Set "github" to false in plan.json to run without issues and a pull request.');
-    if (remote) git(project, "fetch", "--quiet", "origin");
+    if (plan.github && !hasRemote(project)) throw new Problem('The project has no "origin" remote. Set "github" to false in plan.json to run without issues and a pull request.');
+    const base = baseOf(project, plan.base);
     const branch = `factory/${run.id.split("/")[1]}`;
     const tree = run.path("feature-branch");
-    git(project, "worktree", "add", "--quiet", "--no-track", "-b", branch, tree, remote ? `origin/${plan.base}` : plan.base);
+    git(project, "worktree", "add", "--quiet", "--no-track", "-b", branch, tree, base);
     const failed = [...(plan.setup ? [plan.setup] : []), ...plan.verify].map((c) => ({ c, ...sh(c, tree) })).find((r) => !r.ok);
     if (failed) {
       git(project, "worktree", "remove", "--force", tree);
       git(project, "branch", "-D", branch);
       throw new Problem(`"${failed.c}" fails before any change was made:\n${tail(failed.output)}`);
     }
-    run.write({ project, branch, plan, tests: "waiting", jobs: [],
+    run.begin({ project, harness: h.name, branch, plan, tests: "waiting", startedAt: new Date().toISOString(),
+      ...(existsSync(run.path("created")) && { createdAt: run.text("created") }),
       tickets: plan.tickets.map((t) => ({ ...t, state: "waiting", rounds: 0, failures: 0, suites: [t.key] })) });
   }
   if (run.read().plan.github) publish(run);
   const state = run.read();
-  const target = readModels().dispatch[0]!;
   return [
     `Run ${run.id} is ready${state.issue ? `: issue #${state.issue}` : ""}.`,
+    planCheckLine(state),
     `Commits will be public under this name: ${git(project, "config", "user.name")} <${git(project, "config", "user.email")}>`,
-    "Now call t3_thread_launch with exactly these arguments:",
-    fence(JSON.stringify({
-      title: `Factory: ${state.plan.title}`,
-      modelSelection: { instanceId: target.providerInstanceId, model: target.model, options: target.options ?? {} },
-      workspaceStrategy: { type: "root" },
-      clientRequestId: `${run.id}/dispatch`,
+    harnessOf(state).launch({
+      run: run.id, title: `Factory: ${state.plan.title}`, project, target: readModels().dispatch[0]!,
       message: `Read ${skill("factory-dispatch")} and follow it. The run is ${run.id}. Start with:\n\n${command("next", run.id)}`,
-    }, null, 2)),
+      drive: command("run", run.id),
+    }),
   ].join("\n\n");
 }
 
@@ -105,10 +153,29 @@ function publish(run: Run) {
 
 // ---------------------------------------------------------------- dispatching
 
-function addJob(state: State, role: Job["role"], ticket?: string, avoid?: Job["target"]) {
-  const number = state.jobs.filter((j) => j.role === role && j.ticket === ticket).length + 1;
-  state.jobs.push({ id: [ticket, role, number].filter(Boolean).join("-"), role, state: "new",
-    target: pickTarget(readModels()[role], state.jobs, avoid), ...(ticket && { ticket }) });
+const harnessOf = (state: Pick<State, "harness">) => harness(state.harness ?? "t3-code");
+
+function addJob(state: Pick<State, "jobs" | "harness"> & { tickets?: Ticket[] }, role: Job["role"], ticket?: string, avoid?: Job["target"]) {
+  const before = state.jobs.filter((j) => j.role === role && j.ticket === ticket);
+  const retries = before.length - 1 - before.findLastIndex((j) => j.state !== "failed");
+  state.jobs.push({ id: [ticket, role, before.length + 1].filter(Boolean).join("-"), role, state: "new", retries, fixRounds: state.tickets?.find((t) => t.key === ticket)?.rounds ?? 0,
+    target: pickTarget(usableTargets(harnessOf(state), role, readModels()[role]), state.jobs, avoid), ...(ticket && { ticket }) });
+}
+
+/** What an agent needs to start on a job. */
+function describe(run: Run, j: Job): Work {
+  return {
+    id: j.id, run: run.id, role: j.role, target: j.target, folder: run.worktree(j.id), exec: command("exec", run.id, j.id),
+    prompt: `Read ${skill(`factory-${j.role}`)} and follow it. Your job is ${j.id}. Run this in your working folder first, it prints everything you need:\n\n${command("begin", run.id, j.id)}`,
+  };
+}
+
+/** The same, with the worktree in place if the harness doesn't make one. */
+function workOf(run: Run, project: string, j: Job): Work {
+  const work = describe(run, j);
+  const h = run.started ? harnessOf(run.read()) : chosenHarness();
+  if (h.worktrees === "script" && !existsSync(work.folder)) git(project, "worktree", "add", "--quiet", "--force", "--detach", work.folder);
+  return work;
 }
 
 function stop(t: Ticket, why: string) {
@@ -157,12 +224,13 @@ function merge(run: Run, key: string) {
 }
 
 /** The dispatcher reports that an agent ended. What it handed in decides what happens next. */
-function finished(run: Run, id: string | undefined) {
+function finished(run: Run, id: string | undefined, usage: Usage = {}) {
   const ready = run.update((state): string | undefined => {
     const job = jobOf(state, id);
+    Object.assign(job, usage);
     if (job.state === "closed" || job.state === "failed") return;
     const submitted = job.state === "submitted";
-    job.state = submitted ? "closed" : "failed";
+    endJob(job, submitted ? "closed" : "failed");
     if (job.role === "tests") {
       if (submitted && !job.stuck) state.tests = "done";
       else if (submitted || state.jobs.filter((j) => j.role === "tests" && j.state === "failed").length >= MAX_FAILURES) {
@@ -193,21 +261,19 @@ function finished(run: Run, id: string | undefined) {
   return next(run);
 }
 
-function schedule(run: Run) {
-  run.update((state) => {
-    if (state.tests === "waiting") {
-      state.tests = "writing";
-      addJob(state, "tests");
-    }
-    if (state.tests !== "done") return;
-    for (const t of state.tickets) {
-      const coders = state.jobs.filter((j) => j.role === "code" && ["new", "started"].includes(j.state)).length;
-      if (coders >= MAX_CODERS) return;
-      if (t.state !== "waiting" || !t.blockedBy.every((key) => ticketOf(state, key).state === "merged")) continue;
-      t.state = "coding";
-      addJob(state, "code", t.key);
-    }
-  });
+function schedule(state: State) {
+  if (state.tests === "waiting") {
+    state.tests = "writing";
+    addJob(state, "tests");
+  }
+  if (state.tests !== "done") return;
+  for (const t of state.tickets) {
+    const coders = state.jobs.filter((j) => j.role === "code" && ["new", "started"].includes(j.state)).length;
+    if (coders >= MAX_CODERS) return;
+    if (t.state !== "waiting" || !t.blockedBy.every((key) => ticketOf(state, key).state === "merged")) continue;
+    t.state = "coding";
+    addJob(state, "code", t.key);
+  }
 }
 
 /** All tickets are merged: run the hidden feature tests, then open the pull request. */
@@ -237,8 +303,7 @@ function finish(run: Run) {
     const url = tool("gh", ["pr", "create", "--base", state.plan.base, "--head", state.branch, "--title", state.plan.title, "--body-file", run.path("body.md")], tree);
     done = `The pull request is open: ${url}`;
   }
-  run.update((s) => { s.done = done; });
-  git(state.project, "worktree", "remove", "--force", tree);
+  run.update((s) => { Object.assign(s, { done, finishedAt: new Date().toISOString() }); });
 }
 
 function pullRequestBody(run: Run, state: State) {
@@ -259,34 +324,26 @@ function pullRequestBody(run: Run, state: State) {
   ].join("\n\n");
 }
 
-function summary(state: State) {
-  const minutes = (j: Job) => (j.startedAt && j.submittedAt ? `${((Date.parse(j.submittedAt) - Date.parse(j.startedAt)) / 60_000).toFixed(1)} min` : "-");
-  const result = (j: Job) => (j.stuck ? "stuck" : j.verdict ?? (j.state === "closed" ? "done" : j.state));
-  return [
-    `| Job | Model | Result | Time |\n|---|---|---|---|\n${state.jobs.map((j) => `| ${j.id} | ${j.target.model} | ${result(j)} | ${minutes(j)} |`).join("\n")}`,
-    `| Ticket | State | Fix rounds |\n|---|---|---|\n${state.tickets.map((t) => `| ${t.key} | ${t.state} | ${t.rounds} |`).join("\n")}`,
-  ].join("\n\n");
-}
-
 function next(run: Run): string {
-  schedule(run);
+  run.update(schedule);
   let state = run.read();
+  sweep(run, state.project, state.jobs);
   if (!state.done && state.tests === "done" && state.tickets.every((t) => t.state === "merged")) {
     finish(run);
     state = run.read();
   }
-  if (state.done) return `DONE. ${state.done}\n\nTell the user, with this summary. The user merges, not you.\n\n${summary(state)}`;
+  if (state.done) {
+    tidy(run, state.project); // a folder that is still in use goes with the next call, or with "clean"
+    return `DONE. ${state.done}\n\nTell the user, with this summary. The user merges, not you.\n\n${summary(run)}`;
+  }
   const fresh = state.jobs.filter((j) => j.state === "new");
   const running = state.jobs.filter((j) => j.state === "started" || j.state === "submitted");
+  const h = harnessOf(state);
+  if (fresh.length > 0 && h.name === "cli") return `START ${fresh.length} agent(s): ${fresh.map((j) => j.id).join(", ")}. This command starts them and everything after them:\n\n${command("run", run.id)}`;
   if (fresh.length > 0) {
     return [
-      `START ${fresh.length} agent(s). For each one, call delegate_task with exactly these arguments, then run the command below them with the taskId you got.`,
-      ...fresh.map((j) => `${fence(JSON.stringify({
-        title: `${j.id} (${run.id})`,
-        role: j.role === "code" ? "implementation" : j.role === "review" ? "review" : "test",
-        mode: "async", isolation: "worktree", clientRequestId: `${run.id}/${j.id}`, target: j.target,
-        task: `Read ${skill(`factory-${j.role}`)} and follow it. Your job is ${j.id}. Run this in your working folder first, it prints everything you need:\n\n${command("begin", run.id, j.id)}`,
-      }, null, 2))}\n\n${command("started", run.id, j.id, "<taskId>")}`),
+      `START ${fresh.length} agent(s). For each one, ${h.how}, then run the command below them with the ${h.handle} you got.`,
+      ...fresh.map((j) => `${h.delegate(workOf(run, state.project, j))}\n\n${command("started", run.id, j.id, "<taskId>")}`),
       "Then end your turn. You are woken when an agent ends.",
     ].join("\n\n");
   }
@@ -299,14 +356,14 @@ function next(run: Run): string {
     ...stopped.map((t) => `### ${t.key}\n\n${t.why}`),
     `To try again with the user's answer: ${command("retry", run.id, "<key>", '"<answer>"')}`,
     `To merge a ticket as it is, when the user says the review is wrong: ${command("accept", run.id, "<key>")}`,
-    summary(state),
+    summary(run),
   ].join("\n\n");
 }
 
 function started(run: Run, id: string | undefined, taskId: string | undefined) {
   run.update((state) => {
     const job = jobOf(state, id);
-    if (!taskId) throw new Problem("Give the taskId that delegate_task returned.");
+    if (!taskId) throw new Problem("Give the id that you got when you started the agent.");
     job.taskId = taskId;
     if (job.state === "new") job.state = "started";
   });
@@ -336,14 +393,85 @@ function accept(run: Run, key: string | undefined) {
   return next(run);
 }
 
+// ---------------------------------------------------------------- command line agents
+
+const cliOf = (run: Run, project: string, job: Job) =>
+  cliCommand(describe(run, job), realpathSync.native(run.dir), realpathSync.native(resolve(project, git(project, "rev-parse", "--git-common-dir"))));
+
+/** Runs one job as a process, and returns when it has ended. */
+async function work(run: Run, project: string, job: Job) {
+  const cli = cliOf(run, project, job);
+  workOf(run, project, job);
+  const { pid, ended } = startCli(cli, run.path("logs", `${job.id}.log`));
+  if (run.started) run.update((s) => {
+    const j = jobOf(s, job.id);
+    j.taskId = `cli-${pid}`;
+    if (j.state === "new") j.state = "started";
+  });
+  await ended;
+  const record = (jobs: Job[]) => { Object.assign(jobOf({ jobs }, job.id), readUsage(run.path("logs", `${job.id}.log`))); };
+  if (run.started) run.update((s) => record(s.jobs));
+  else run.updatePlanChecks(record);
+}
+
+/** Runs one job. The next step is left to whoever asked for it. */
+async function exec(run: Run, id: string | undefined): Promise<string> {
+  const { project } = run.started ? run.read() : Run.forProject(process.cwd(), run.id.split("/")[1]!);
+  const jobs = () => (run.started ? run.read().jobs : run.planChecks());
+  const h = run.started ? harnessOf(run.read()) : chosenHarness();
+  if (h.worktrees !== "script") throw new Problem(`The ${h.name} harness starts its agents itself.`);
+  const job = jobOf({ jobs: jobs() }, id);
+  if (job.state !== "new") throw new Problem(`Job ${job.id} is already ${job.state}.`);
+  await work(run, project, job);
+  if (run.started) return finished(run, id);
+  sweep(run, project, jobs());
+  return `${jobTable(run.planChecks())}\n\nThe agent's output: ${run.path("logs", `${job.id}.log`)}`;
+}
+
+/** Does the dispatcher's work without an agent, until the run is done or the user has to decide. */
+async function drive(run: Run, dry: boolean): Promise<string> {
+  const state = run.read();
+  if (harnessOf(state).name !== "cli") throw new Problem(`Run ${run.id} was started with the ${harnessOf(state).name} harness. "run" needs a run that was started with "cli".`);
+  if (dry) {
+    schedule(state); // on this copy only
+    const fresh = state.jobs.filter((j) => j.state === "new");
+    return fresh.length > 0 ? fresh.map((j) => `# ${j.id}\n${showCommand(cliOf(run, state.project, j))}`).join("\n\n") : "No agent would be started now.";
+  }
+  // Jobs that an earlier "run" left behind when it was interrupted.
+  for (const j of state.jobs.filter((j) => j.role !== "plan-check" && (j.state === "started" || j.state === "submitted"))) {
+    const pid = pidOf(j);
+    if (pid && alive(pid)) throw new Problem(`${j.id} still runs as process ${pid}. Wait until it ends. If that process is something else, run: ${command("finished", run.id, j.id)}`);
+    finished(run, j.id);
+  }
+  const active = new Map<string, Promise<string>>();
+  try {
+    for (;;) {
+      const text = next(run);
+      for (const job of run.read().jobs.filter((j) => j.state === "new")) {
+        console.error(`${job.id} starts: ${job.target.model}`);
+        active.set(job.id, work(run, state.project, job).then(() => job.id));
+      }
+      if (active.size === 0) return text;
+      const id = await Promise.race(active.values());
+      active.delete(id);
+      const job = jobOf(run.read(), id);
+      console.error(`${id} ended: ${job.state === "submitted" ? job.verdict ?? (job.stuck ? "stuck" : "handed in") : `handed in nothing, see ${run.path("logs", `${id}.log`)}`}`);
+      finished(run, id);
+    }
+  } finally {
+    await Promise.allSettled(active.values()); // after a problem, let the others hand in. The next "run" continues with them
+  }
+}
+
 // ---------------------------------------------------------------- agents
 
 const same = (a: string, b: string) => realpathSync.native(a).toLowerCase() === realpathSync.native(b).toLowerCase();
 
 /** Agents work in their own worktree. This refuses the user's checkout, where switching commits would disturb their work. */
-function agentFolder(run: Run, state: State): string {
+function agentFolder(run: Run, state: Pick<State, "project">): string {
   const cwd = git(process.cwd(), "rev-parse", "--show-toplevel");
-  if (same(cwd, state.project) || same(cwd, run.path("feature-branch"))) throw new Problem(`Run this in your own worktree, not in ${cwd}.`);
+  const tree = run.path("feature-branch");
+  if (same(cwd, state.project) || (existsSync(tree) && same(cwd, tree))) throw new Problem(`Run this in your own worktree, not in ${cwd}.`);
   const shared = (dir: string) => resolve(dir, git(dir, "rev-parse", "--git-common-dir"));
   if (!same(shared(cwd), shared(state.project))) throw new Problem(`${cwd} is not a worktree of ${state.project}.`);
   return cwd;
@@ -364,9 +492,55 @@ function ticketText(run: Run, state: State, t: Ticket) {
   return tool("gh", ["issue", "view", String(t.issue), "--json", "body", "--jq", ".body"], state.project);
 }
 
+/** A plan check that is still open, and the folder of its agent. */
+function openPlanCheck(run: Run, id: string | undefined) {
+  const job = jobOf({ jobs: run.planChecks() }, id);
+  if (job.state !== "new" && job.state !== "started") throw new Problem(`Job ${job.id} is already ${job.state}.`);
+  const { run: here, project } = Run.forProject(process.cwd(), run.id.split("/")[1]!);
+  if (here.id !== run.id) throw new Problem(`${process.cwd()} doesn't belong to the project of ${run.id}.`);
+  return { job, cwd: agentFolder(run, { project }) };
+}
+
+function beginPlanCheck(run: Run, id: string | undefined): string {
+  const { job, cwd } = openPlanCheck(run, id);
+  const plan = run.loadPlan();
+  if (!job.startedAt) {
+    if (git(cwd, "status", "--porcelain", "--untracked-files=no")) throw new Problem("Your worktree has uncommitted changes. Nobody should have worked here yet.");
+    git(cwd, "switch", "--quiet", "--detach", job.sha!);
+    run.updatePlanChecks((jobs) => { Object.assign(jobOf({ jobs }, id), { state: "started", startedAt: new Date().toISOString() }); });
+  }
+  return [
+    `# The plan\n\nIts files are in ${run.path("plan")}. This is all of them. Don't change them.`,
+    `# plan.json\n\n${fence(run.text("plan", "plan.json"))}`,
+    `# feature.md\n\n${run.text("plan", "feature.md")}`,
+    ...plan.tickets.map((t) => `# ${t.key}.md: ${t.title}\n\n${run.text("plan", `${t.key}.md`)}`),
+    `# The project\n\nYour folder has the project as it is before the feature. ${plan.setup ? `It isn't set up. If you need to run something, run \`${plan.setup}\` first.` : "It needs no setup."}`,
+    `# Where your report goes\n\n\`${run.path("reports", `${job.id}.md`)}\``,
+    `# Hand in\n\nWhen you are done: \`${command("submit", run.id, job.id)}\`\n\nIt checks your report and says what is missing. You are done only when it prints ACCEPTED.`,
+  ].join("\n\n");
+}
+
+function submitPlanCheck(run: Run, id: string | undefined): string {
+  const { job, cwd } = openPlanCheck(run, id);
+  if (!job.startedAt) throw new Problem(`Run "begin" for ${job.id} first.`);
+  if (git(cwd, "rev-parse", "HEAD") !== job.sha || git(cwd, "status", "--porcelain")) throw new Problem("You changed the project. Put it back and remove what you added: a plan check only reports.");
+  const report = run.text("reports", `${job.id}.md`).replaceAll("\r\n", "\n");
+  const verdict = /^Verdict: (pass|issues)[ \t]*(?:\n|$)/.exec(report)?.[1] as "pass" | "issues" | undefined;
+  if (!verdict) throw new Problem('The first line of the report must be "Verdict: pass" or "Verdict: issues".');
+  const section = report.split(/^## Findings[ \t]*$/m)[1]?.split(/^## /m)[0] ?? "";
+  const findings = section.split(/^(?=\d+\. )/m).filter((text) => /^\d+\. /.test(text));
+  if (verdict === "pass" && findings.length > 0) throw new Problem("The verdict is pass, but there are findings. Change the verdict, or move them to the notes.");
+  if (verdict === "issues" && findings.length === 0) throw new Problem('The verdict is issues, but there is no numbered finding under "## Findings".');
+  const vague = findings.filter((text) => !/^\s+Rule: *\S/m.test(text)).map((text) => text.split(".")[0]);
+  if (vague.length > 0) throw new Problem(`These findings have no "Rule:" line that names the ticket and rule: ${vague.join(", ")}`);
+  run.updatePlanChecks((jobs) => { endJob(Object.assign(jobOf({ jobs }, id), { verdict, submittedAt: new Date().toISOString() }), "closed"); });
+  return "ACCEPTED. End with the verdict and the number of findings. The planner reads your report.";
+}
+
 function begin(run: Run, id: string | undefined): string {
+  if (!run.started) return beginPlanCheck(run, id);
   const state = run.read();
-  const job = jobOf(state, id);
+  const job = agentJob(state, id);
   if (job.state !== "new" && job.state !== "started") throw new Problem(`Job ${job.id} is already ${job.state}.`);
   const cwd = agentFolder(run, state);
   const t = job.ticket ? ticketOf(state, job.ticket) : undefined;
@@ -409,8 +583,9 @@ function begin(run: Run, id: string | undefined): string {
 }
 
 function submit(run: Run, id: string | undefined): string {
+  if (!run.started) return submitPlanCheck(run, id);
   const state = run.read();
-  const job = jobOf(state, id);
+  const job = agentJob(state, id);
   if (!job.startedAt) throw new Problem(`Run "begin" for ${job.id} first.`);
   if (job.state !== "new" && job.state !== "started") throw new Problem(`Job ${job.id} is already ${job.state}.`);
   const cwd = agentFolder(run, state);
@@ -486,7 +661,7 @@ function submitReview(run: Run, state: State, job: Job, cwd: string): Partial<Jo
 
 function stuck(run: Run, id: string | undefined, why: string) {
   if (!why) throw new Problem("Say why.");
-  run.update((state) => { Object.assign(jobOf(state, id), { state: "submitted", stuck: why, submittedAt: new Date().toISOString() }); });
+  run.update((state) => { Object.assign(agentJob(state, id), { state: "submitted", stuck: why, submittedAt: new Date().toISOString() }); });
   return "Noted. The user will decide. End your turn with a short report.";
 }
 
@@ -494,33 +669,66 @@ function stuck(run: Run, id: string | undefined, why: string) {
 
 const HELP = `Usage: node factory.ts <command>
 
-Planner:    new <name> | check <run> | start <run>
-Dispatcher: next <run> | started <run> <job> <taskId> | finished <run> <job> | retry <run> <key> "<answer>" | accept <run> <key>
+Planner:    new <name> | check <run> | plan-check <run> | start <run>
+Dispatcher: next <run> | started <run> <job> <taskId> | finished <run> <job> [--tokens <n>] [--cost-usd <n>] | retry <run> <key> "<answer>" | accept <run> <key>
 Agents:     begin <run> <job> | submit <run> <job> | stuck <run> <job> "<why>"
-Anyone:     summary <run>`;
+No agent:   run <run> [--dry-run] | exec <run> <job>   (starts agents as processes, for the cli harness)
+Anyone:     status <run> (or summary)   (progress, time and cost as markdown tables)
+            clean <run> [--purge]       (gives up a run that isn't done, and removes its worktrees and refs. --purge or --all: its folder too)
+            doctor                      (checks the installation)
 
-function main([name, id, ...rest]: string[]): string {
+FACTORY_HARNESS or "harness" in ~/.factory/config.json chooses what starts the agents of new runs:
+${Object.keys(HARNESSES).join(", ")}`;
+
+/** Tokens and cost that the dispatcher got from its harness. */
+function usageFrom(args: string[]): Usage {
+  const { values } = parseArgs({ args, options: { tokens: { type: "string" }, "cost-usd": { type: "string" } } });
+  const number = (name: "tokens" | "cost-usd") => {
+    const text = values[name];
+    if (text !== undefined && !/^\d+(\.\d+)?$/.test(text)) throw new Problem(`--${name} must be a number.`);
+    return text === undefined ? undefined : Number(text);
+  };
+  const [tokens, costUsd] = [number("tokens"), number("cost-usd")];
+  return { ...(tokens !== undefined && { tokens }), ...(costUsd !== undefined && { costUsd }) };
+}
+
+function main([name, id, ...rest]: string[]): string | Promise<string> {
+  if (name === "doctor" && !id) {
+    const { ok, text } = doctor();
+    if (!ok) process.exitCode = 1;
+    return text;
+  }
   if (!name || !id) return HELP;
   if (name === "new") return create(id);
   const run = new Run(id);
+  if (run.started && !["status", "summary", "clean"].includes(name)) run.refuseIfGivenUp();
   switch (name) {
     case "check": check(run, Run.forProject(process.cwd(), id.split("/")[1]!).project); return "The plan is complete.";
+    case "plan-check": return planCheck(run);
     case "start": return start(run);
     case "next": return next(run);
     case "started": return started(run, rest[0], rest[1]);
-    case "finished": return finished(run, rest[0]);
+    case "finished": return finished(run, rest[0], usageFrom(rest.slice(1)));
     case "retry": return retry(run, rest[0], rest.slice(1).join(" "));
     case "accept": return accept(run, rest[0]);
+    case "run":
+      if (rest.some((option) => option !== "--dry-run")) return HELP;
+      return drive(run, rest.length > 0);
+    case "exec": return exec(run, rest[0]);
     case "begin": return begin(run, rest[0]);
     case "submit": return submit(run, rest[0]);
     case "stuck": return stuck(run, rest[0], rest.slice(1).join(" "));
-    case "summary": return summary(run.read());
+    case "summary":
+    case "status": return summary(run);
+    case "clean":
+      if (rest.some((option) => option !== "--purge" && option !== "--all")) return HELP;
+      return clean(run, rest.length > 0);
     default: return HELP;
   }
 }
 
-try { console.log(main(process.argv.slice(2))); } catch (error) {
-  if (!(error instanceof Problem)) throw error;
-  console.error(`PROBLEM: ${error.message}`);
+try { console.log(await main(process.argv.slice(2))); } catch (error) {
+  if (!(error instanceof Problem || (error as NodeJS.ErrnoException).code?.startsWith("ERR_PARSE_ARGS"))) throw error;
+  console.error(`PROBLEM: ${(error as Error).message}`);
   process.exitCode = 1;
 }
