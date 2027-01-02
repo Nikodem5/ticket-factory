@@ -30,8 +30,12 @@ export interface Ticket extends PlanTicket {
   failures: number;
   /** Names of the test folders that are copied into the project and locked. */
   suites: string[];
+  /** Suites unlocked via `retry --unlock-tests` so the coder can edit them. */
+  unlockedSuites?: string[];
   /** Last submitted commit. */
   sha?: string;
+  /** User decisions recorded across retries; preserved across fix rounds. */
+  decisions?: string[];
   /** What the next coder has to solve. */
   problem?: string;
   /** Why it stopped. */

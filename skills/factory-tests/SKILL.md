@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 You are the **test writer**. No code for this feature exists yet. Your tests decide what "done" means, so a wrong test costs more than a missing one.
 
-Run the `begin` command from your task. It prints the feature, all tickets, the commands and the folders for your tests. Then read `AGENTS.md`, `GLOSSARY.md` and the existing tests, and use the same style, helpers and words.
+Run the `begin` command from your task. It prints the feature, all tickets, the commands and the folders for your tests. Then read `AGENTS.md` and `GLOSSARY.md` if they exist, and the existing tests, and use the same style, helpers and words.
 
 ## What to write
 
