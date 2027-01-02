@@ -79,10 +79,10 @@ test("the other commands go to factory.ts, and a typo goes nowhere", (t) => {
 
 test("the package contains what runs, and nothing else", () => {
   const files = pack("--dry-run").files.map(({ path }) => path);
-  for (const file of ["bin/ticket-factory.mjs", "skills/factory/SKILL.md", "skills/factory/models.json", "skills/factory/scripts/factory.ts", "skills/factory-review/SKILL.md", "docs/design.md", "docs/next-steps.md", "LICENSE", "THIRD_PARTY_NOTICES.md"]) {
+  for (const file of ["bin/ticket-factory.mjs", "skills/factory/SKILL.md", "skills/factory/models.json", "skills/factory/scripts/factory.ts", "skills/factory-review/SKILL.md", "docs/design.md", "docs/guide.md", "docs/next-steps.md", "LICENSE", "THIRD_PARTY_NOTICES.md"]) {
     assert.ok(files.includes(file), file);
   }
-  assert.deepEqual(files.filter((file) => !/^(bin|skills)\/|^docs\/(design|next-steps)\.md$|^(package\.json|README\.md|LICENSE|CHANGELOG\.md|GLOSSARY\.md|THIRD_PARTY_NOTICES\.md)$/.test(file)), []);
+  assert.deepEqual(files.filter((file) => !/^(bin|skills)\/|^docs\/(design|guide|next-steps)\.md$|^(package\.json|README\.md|LICENSE|CHANGELOG\.md|GLOSSARY\.md|THIRD_PARTY_NOTICES\.md)$/.test(file)), []);
 });
 
 test("an npm install works from a copy, which an update refreshes", (t) => {

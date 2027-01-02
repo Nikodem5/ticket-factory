@@ -15,6 +15,7 @@ export interface Plan {
   base: string;
   github: boolean;
   setup: string | null;
+  quickVerify?: string[];
   verify: string[];
   test: string;
   tickets: PlanTicket[];
@@ -208,7 +209,7 @@ export class Run {
     try { raw = JSON.parse(this.text("plan", "plan.json")); } catch (error) {
       throw error instanceof Problem ? error : new Problem(`plan.json is not valid JSON: ${(error as Error).message}`);
     }
-    return { base: "main", github: true, setup: null, title: "", verify: [], test: "", ...raw,
+    return { base: "main", github: true, setup: null, title: "", quickVerify: [], verify: [], test: "", ...raw,
       tickets: (raw.tickets ?? []).map((t) => ({ ...t, files: t.files ?? [], blockedBy: t.blockedBy ?? [] })) };
   }
 }
@@ -243,7 +244,10 @@ export function planProblems(plan: Plan, trackedFiles: string[], hasText: (key: 
   const problems: string[] = [];
   const keys = plan.tickets.map((t) => t.key);
   if (!plan.title) problems.push("The plan has no title.");
-  if (plan.verify.length === 0) problems.push('"verify" needs at least one command that must pass before a ticket is merged.');
+  if (plan.quickVerify !== undefined && (!Array.isArray(plan.quickVerify) || plan.quickVerify.some((c) => typeof c !== "string" || !c))) {
+    problems.push('"quickVerify" must be a list of commands.');
+  }
+  if (plan.verify.length === 0) problems.push('"verify" needs at least one command that must pass before the run finishes.');
   if (!plan.test.includes("{files}")) problems.push('"test" must be a command with {files} in it, which runs only the given test files.');
   if (plan.tickets.length === 0) problems.push("The plan has no tickets.");
   if (!hasText("feature")) problems.push("feature.md is missing.");

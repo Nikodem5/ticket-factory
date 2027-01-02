@@ -41,7 +41,7 @@ function create(name: string) {
   if (existsSync(run.dir)) throw new Problem(`Run ${run.id} already exists in ${run.path()}. Choose another name.`);
   mkdirSync(run.path("plan"), { recursive: true });
   writeFileSync(run.path("created"), new Date().toISOString());
-  const example = { title: "", base: "main", github: true, setup: null, verify: [], test: "",
+  const example = { title: "", base: "main", github: true, setup: null, quickVerify: [], verify: [], test: "",
     tickets: [{ key: "foundation", title: "", files: [], blockedBy: [] }] };
   writeFileSync(run.path("plan", "plan.json"), JSON.stringify(example, null, 2));
   return `Created run ${run.id}. Write the plan in ${run.path("plan")}: plan.json, feature.md and one <key>.md per ticket.`;
@@ -85,7 +85,7 @@ function planCheck(run: Run) {
 
 function planCheckLine(state: State) {
   const last = state.jobs.filter((j) => j.role === "plan-check").pop();
-  if (!last) return "Plan check: skipped.";
+  if (!last) return "Plan check: skipped (optional).";
   return `Plan check: ${last.id}, ${last.verdict ?? "handed in nothing"}.`;
 }
 
@@ -193,13 +193,16 @@ function fix(state: State, t: Ticket, problem: string) {
   addJob(state, "code", t.key);
 }
 
-function verify(state: State, cwd: string): string | undefined {
-  for (const c of state.plan.verify) {
+function runCommands(commands: string[], cwd: string): string | undefined {
+  for (const c of commands) {
     const result = sh(c, cwd);
     if (!result.ok) return `\`${c}\` fails:\n${fence(tail(result.output))}`;
   }
   return undefined;
 }
+
+const quickVerify = (state: State, cwd: string) => runCommands(state.plan.quickVerify ?? [], cwd);
+const fullVerify = (state: State, cwd: string) => runCommands(state.plan.verify, cwd);
 
 function merge(run: Run, key: string) {
   const state = run.read();
@@ -210,7 +213,13 @@ function merge(run: Run, key: string) {
   let problem: string | undefined;
   try {
     git(tree, "merge", "--quiet", "--no-ff", "-m", `Merge ticket: ${t.title}`, t.sha!);
-    const failure = verify(state, tree);
+    const merged = state.tickets.filter((x) => x.state === "merged" || x.key === key);
+    const locked = [...new Set(merged.flatMap((x) => x.suites.flatMap((name) => run.suite(name))))].filter((file) => existsSync(join(tree, file)));
+    let failure = quickVerify(state, tree);
+    if (!failure && locked.length > 0) {
+      const tests = sh(testCommand(state, locked), tree);
+      if (!tests.ok) failure = `The locked tests fail:\n${fence(tail(tests.output))}`;
+    }
     if (failure) problem = `The ticket worked alone, but not together with the feature branch. ${first}\n\n${failure}`;
   } catch (error) {
     problem = `The ticket conflicts with the feature branch. ${first} Solve the conflicts so that both sides keep working.\n\n${(error as Error).message}`;
@@ -276,25 +285,36 @@ function schedule(state: State) {
   }
 }
 
-/** All tickets are merged: run the hidden feature tests, then open the pull request. */
+/** All tickets are merged: run the hidden feature tests and full verify suite, then open the pull request. */
 function finish(run: Run) {
   const state = run.read();
   const tree = run.path("feature-branch");
+  const triggerFeatureFix = (title: string, problem: string) => {
+    run.update((s) => {
+      const existing = s.tickets.find((t) => t.key === "feature");
+      if (existing) fix(s, existing, problem);
+      else {
+        s.tickets.push({ key: "feature", title, files: [...new Set(s.plan.tickets.flatMap((t) => t.files))],
+          blockedBy: [], state: "coding", rounds: 0, failures: 0, suites: ["feature"], problem });
+        addJob(s, "code", "feature");
+      }
+    });
+  };
   if (!state.tickets.some((t) => t.key === "feature")) {
     const files = copySuite(run, "feature", tree);
     const result = sh(testCommand(state, files), tree);
     if (!result.ok) {
       for (const file of files) rmSync(join(tree, file));
-      run.update((s) => {
-        s.tickets.push({ key: "feature", title: "Make the feature tests pass", files: [...new Set(s.plan.tickets.flatMap((t) => t.files))],
-          blockedBy: [], state: "coding", rounds: 0, failures: 0, suites: ["feature"],
-          problem: `Every ticket is merged, but the tests for the whole feature fail:\n${fence(tail(result.output))}` });
-        addJob(s, "code", "feature");
-      });
+      triggerFeatureFix("Make the feature tests pass", `Every ticket is merged, but the tests for the whole feature fail:\n${fence(tail(result.output))}`);
       return;
     }
     git(tree, "add", "--force", "--", ...files);
     if (git(tree, "diff", "--cached", "--name-only")) git(tree, "commit", "--quiet", "-m", "Add tests for the whole feature");
+  }
+  const failure = fullVerify(state, tree);
+  if (failure) {
+    triggerFeatureFix("Make the full check pass", `Every ticket is merged and the feature tests pass, but the full check fails:\n${failure}`);
+    return;
   }
   let done = `The feature is on the local branch ${state.branch}.`;
   if (state.plan.github) {
@@ -561,7 +581,13 @@ function begin(run: Run, id: string | undefined): string {
     run.update((s) => { Object.assign(jobOf(s, id), { sha, startedAt: new Date().toISOString() }); });
   }
   const feature = `# Feature\n\n${run.text("plan", "feature.md")}`;
-  const commands = `# Commands\n\nAll of these must pass:\n\n${list(state.plan.verify)}\n\nTo run only some test files: \`${state.plan.test}\``;
+  const quick = state.plan.quickVerify ?? [];
+  const commands = [
+    "# Commands",
+    ...(quick.length > 0 ? [`Quick checks (run on every submit and merge):\n\n${list(quick)}`] : []),
+    `Full check (runs before the run starts and once at the end):\n\n${list(state.plan.verify)}`,
+    `To run only some test files: \`${state.plan.test}\``,
+  ].join("\n\n");
   const handIn = `# Hand in\n\nWhen you are done: \`${command("submit", run.id, job.id)}\`\n\nIt checks your work and says what is missing. You are done only when it prints ACCEPTED.\n\nIf the job can't be done as written: \`${command("stuck", run.id, job.id, '"<why, in one or two sentences>"')}\``;
 
   if (job.role === "tests") {
@@ -637,7 +663,7 @@ function submitCode(run: Run, state: State, job: Job, cwd: string): Partial<Job>
     .filter((file) => file && !names.has(file) && !matches(file, t.files));
   if (outside.length > 0) throw new Problem(`This ticket may not change these files. Undo it in a new commit:\n${list(outside)}`);
 
-  const failure = verify(state, cwd);
+  const failure = quickVerify(state, cwd);
   if (failure) throw new Problem(failure);
   const tests = sh(testCommand(state, [...names]), cwd);
   if (!tests.ok) throw new Problem(`The locked tests fail:\n${tail(tests.output)}`);

@@ -51,17 +51,17 @@ flowchart TD
   pr --> you2([You merge])
 ```
 
-1. Type `/factory` and your idea in a new chat. The **planner** asks questions in rounds, shows the options for the structure, and writes the tickets. A **plan checker** then looks for gaps in the plan, unless you skip it. Nothing is built before you approve the plan.
+1. Type `/factory` and your idea in a new chat. The **planner** asks questions in rounds, shows the options for the structure, and writes the tickets. Optionally, a **plan checker** looks for gaps in the plan when the spec is tricky. Nothing is built before you approve the plan.
 2. The planner hands over to the **dispatcher**, which starts the agents that the script names. In T3 Code that is a cheap model in a new thread.
 3. The **test writer** writes tests for every ticket and for the whole feature.
-4. **Coders** build the tickets, up to three at a time, each in its own worktree.
+4. **Coders** build the tickets, up to three at a time, each in its own worktree. Each submission runs `quickVerify` (if set) and the ticket's locked tests.
 5. A new **reviewer** checks each ticket. A bug counts only with a test that proves it.
-6. The script merges finished tickets into the feature branch, one at a time, and runs the check again after each.
-7. When the feature tests pass, you get one pull request. Only you merge it.
+6. The script merges finished tickets into the feature branch, one at a time, and runs `quickVerify` and the merged locked tests after each.
+7. When the hidden feature tests and the full `verify` suite pass on the feature branch, you get one pull request. Only you merge it.
 
 If a ticket still has a proven bug after two fix rounds, or an agent says it can't be done, the dispatcher asks you.
 
-The [design page](docs/design.md) gives the reason for each of these choices, and the [glossary](GLOSSARY.md) defines the words.
+The [usage guide](docs/guide.md) helps you pick the right workflow by feature complexity, the [design page](docs/design.md) gives the reason for each choice, and the [glossary](GLOSSARY.md) defines the words.
 
 ## Harnesses
 
@@ -148,6 +148,7 @@ In 004 to 008 the agents were started by hand, without the dispatcher.
 
 ## Documentation
 
+- [How to use it](docs/guide.md): when to use the factory, how to cut tickets, `quickVerify` vs. `verify`, and harnesses
 - [Design](docs/design.md): the reason for each choice, and the limits
 - [Experiments](docs/experiments/README.md): what was measured, and how
 - [Next steps](docs/next-steps.md): what could come next, and what is still open

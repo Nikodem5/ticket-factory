@@ -4,6 +4,17 @@ Changes that users will notice. The format follows [Keep a Changelog](https://ke
 
 ## Unreleased
 
+### Added
+
+- Usage guide ([`docs/guide.md`](docs/guide.md)) grounded in Experiments 001–008, covering when to use the factory by feature complexity, ticket sizing, `quickVerify` vs. `verify`, optional `plan-check` and harnesses
+- Optional `quickVerify` field in `plan.json` for fast targeted checks (e.g. typecheck or lint) that run on coder submissions and per-ticket merges
+
+### Changed
+
+- Full `verify` now runs once at `start` (baseline) and once at `finish` on the feature branch after all tickets and feature tests pass, instead of on every coder submission and merge; a `finish` failure triggers a `feature` fix ticket
+- Removed the throwaway-solution and broken-versions loop from `factory-tests` (after Experiment 007 showed it added 42% time and 16% cost while changing no tests)
+- Made `plan-check` explicitly optional in `/factory` with a 3-bullet rule of thumb; `start` now prints `Plan check: skipped (optional).` when skipped
+
 ## 0.2.0
 
 The first version on npm.

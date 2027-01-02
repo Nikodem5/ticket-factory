@@ -24,12 +24,8 @@ Run the `begin` command from your task. It prints the feature, all tickets, the 
 - Check the complete result where you can, so that anything extra fails too.
 - If a ticket is unclear, don't invent a rule. Leave it out of the tests and name it in your report. If tickets contradict each other, use the `stuck` command.
 
-## Test your tests
+## Hand in
 
-A test that can't fail is worthless, and a test that a correct solution fails is worse. Before you hand in:
+Write the tests directly from the tickets and the existing codebase. Check your helpers, imports and expected values against code that already exists—never write a throwaway solution.
 
-1. Write a quick solution for each ticket in your worktree. All your tests must pass with it.
-2. Break it in a few likely ways, one per rule. A test must fail each time.
-3. Undo all of it. Your solution must not be left in the worktree, the test folders or your report.
-
-Then run `submit`. In your report, list the rules without a test and why.
+Then run `submit`. It checks that every suite fails on the unmodified project. In your report, list the rules without a test and why.
