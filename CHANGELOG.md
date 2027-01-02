@@ -4,9 +4,20 @@ Changes that users will notice. The format follows [Keep a Changelog](https://ke
 
 ## Unreleased
 
+## 0.2.0
+
+The first version on npm.
+
 ### Added
 
+- `npm i -g ticket-factory`, and a `ticket-factory` command for setup, doctor and everything that you run by hand
 - `/factory`: plan a feature with an agent, then let others write tests, build and review it
+- A plan checker looks for gaps in the plan before you approve it. You can skip it
+- Other harnesses than T3 Code: Claude Code, Antigravity, dsh, or command line agents without a dispatcher. Choose one with `FACTORY_HARNESS` or in `~/.factory/config.json`
+- `npm run setup`: choose the harness, the models and where the skill is linked, by answering questions or with options. It can also remove the links
+- `npm run doctor` checks the installation
+- `status <run>` shows time, failures and retries per role and job, and tokens and cost where they are known. `summary` shows the same
+- `clean <run>` gives up a run and removes its worktrees and refs. With `--purge`, also its folder
 - Glossary of the words this project uses
 
 ### Fixed
@@ -15,4 +26,5 @@ Changes that users will notice. The format follows [Keep a Changelog](https://ke
 
 ### Changed
 
+- A finished run removes its refs and all worktrees that the script made
 - Moved here from [pi-toolbelt](https://github.com/Nikodem5/pi-toolbelt), where the first version was built
