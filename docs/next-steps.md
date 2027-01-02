@@ -12,8 +12,8 @@ Each comes from a real run, and none is built yet. Most rest on one run, and the
 
 **Faster runs**
 
-- **Drop the throwaway solution and the broken versions from `factory-tests`.** In [007](experiments/007-test-writer-ablation.md) they changed no test, and trying the broken versions took 40% of the time. Instead, check helpers and expected values against code that already exists. Measure it on a feature with a page before relying on it there.
-- **Run the full `verify` less often.** In [004](experiments/004-small-tweak-vs-baseline.md), six full runs for one ticket took about six of 15 minutes. Skip the reviewer's run first, and let the merge do the full one.
+- **Done:** Dropped the throwaway solution and broken-versions loop from `factory-tests` (after [007](experiments/007-test-writer-ablation.md), where it took 40% of the time and changed no test). Still measure lean tests on a feature with a UI page before relying on it there.
+- **Done:** Moved the full `verify` suite to `start` (baseline) and `finish` (once on the feature branch), with optional `quickVerify` + locked tests during ticket work and merges (after [004](experiments/004-small-tweak-vs-baseline.md), where six full runs took ~6 of 15 minutes).
 
 **Recovery**, all from [008](experiments/008-live-fix-rounds-and-recovery.md#weak-points-found-in-the-factory)
 
@@ -29,7 +29,7 @@ Each comes from a real run, and none is built yet. Most rest on one run, and the
 
 ## Light and full mode
 
-The full factory is too much for a small change. In [experiment 002](experiments/002-first-real-feature.md) the test writer took 40% of the money, partly because it writes a throwaway solution to try its tests on. A small ticket cost as much to review as a large one.
+The full factory is too much for a small change (see the [usage guide](guide.md)). In [experiment 002](experiments/002-first-real-feature.md) a small ticket cost as much to review as a large one.
 
 - **Light mode** for small changes and refactorings: one ticket, no throwaway solution, perhaps a cheaper reviewer or no separate test writer.
 - **Full mode** stays as it is, for features with several tickets or surprising rules.

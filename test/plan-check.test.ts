@@ -122,7 +122,7 @@ test("the planner fixes the plan after issues, checks it again and starts", (t) 
 test("the plan check can be skipped, and issues don't stop the user from starting", (t) => {
   const skipped = planned(t);
   assert.match(skipped.factory(skipped.project, "summary", RUN).text, /has not started/);
-  assert.match(skipped.dispatcher("start"), /Plan check: skipped\./);
+  assert.match(skipped.dispatcher("start"), /Plan check: skipped \(optional\)\./);
   const ignored = planned(t);
   ignored.dispatcher("plan-check");
   ignored.checker("plan-check-1").submit(`Verdict: issues\n\n## Findings\n\n${FINDING}`);

@@ -48,6 +48,7 @@ Run `new <name>` (short, lowercase, hyphens). It creates a plan folder outside t
   "base": "main",
   "github": true,
   "setup": "npm ci",
+  "quickVerify": ["npm run typecheck", "npm run lint"],
   "verify": ["npm test", "npm run lint"],
   "test": "node --test {files}",
   "tickets": [
@@ -57,7 +58,10 @@ Run `new <name>` (short, lowercase, hyphens). It creates a plan folder outside t
 }
 ```
 
-- `setup` prepares a fresh copy of the project, or `null`. `verify` must pass before every merge. `test` runs only the given test files.
+- `setup` prepares a fresh copy of the project, or `null`.
+- `quickVerify` (optional, defaults to `[]`) lists fast targeted checks such as typecheck or lint. They run on every coder submission and ticket merge alongside the locked tests.
+- `verify` is the full check suite. It runs once before the run starts and once at the end on the feature branch after all tickets and feature tests pass.
+- `test` runs only the given test files.
 - `github: false` works without issues and without a pull request.
 - `files` are paths or globs. A ticket can't change anything else. Test files for its rules are added for it.
 
@@ -71,11 +75,19 @@ How to cut tickets:
 
 Run `check <run>` and solve what it reports.
 
-## 4. Have the plan checked
+## 4. Plan check (optional)
 
-You can't see what you missed, and everyone after you treats the plan as the truth. So a **plan checker**, a new agent, looks for rules that would give the user a wrong result.
+A **plan checker** is a fresh agent that looks for rules that would give the user a wrong result. It is **optional** and costs money before approval (about $1.50 with the default model in our tests).
 
-Tell the user that you start it. It costs money before they approve the plan (about $1.50 with the default model in our test). Skip it only when they don't want it, have already approved the plan, or the change is too small to have surprising cases. Say so when you skip it.
+Recommend running `plan-check` when:
+
+- Rules are ambiguous, subtle, or have tricky edge cases.
+- Multiple tickets interact in non-obvious ways (shared state, ordering, or cross-ticket invariants).
+- The spec is high-stakes and a wrong rule would be expensive to discover late.
+
+Skip it when the spec is clear and straightforward, or when the user prefers not to run it. Say so when you skip it; `plan-check` is always one command away if they want it.
+
+If you and the user decide to run it:
 
 1. Run `plan-check <run>` and do what it prints: call the tool it names with exactly those arguments, or run the command. If you don't see the tool, look for it with your tool search. Call `orchestrator_capabilities` once before `delegate_task`. Then end your turn.
 2. When the agent ends, run the printed `summary` command, then read the report.
@@ -105,7 +117,7 @@ Then do exactly what it prints. That depends on the harness:
 - **Feature**: what the user wants. One feature issue, one feature branch, one pull request.
 - **Ticket**: a part of the feature that one coder builds. A sub-issue of the feature issue.
 - **Run**: one feature going through the factory, named `project/name`.
-- **Check**: the `verify` commands, the locked tests and the file limits. A script decides if it passes.
+- **Check**: `quickVerify` (if set) and the locked tests during ticket work, `verify` at start and end, and the file limits. A script decides if it passes.
 
 - **Plan check**: a new agent looks for gaps in the plan. Not the same as `check`, which only looks at the form of the plan.
 - **Finding**: a problem in the plan that the plan checker reports.
