@@ -1,6 +1,6 @@
 # 004: Three tasks to compare the factory with a single agent
 
-**Date:** 2027-01-01 · **Project:** [dsh-web-terminal](https://github.com/Nikodem5/dsh-web-terminal) at `52771d4` · **Status:** tasks 1 ([results](004-small-tweak-vs-baseline.md)) and 2 ([results](005-refactoring-vs-baseline.md)) have run, task 3 has not
+**Date:** 2027-01-01 · **Project:** [dsh-web-terminal](https://github.com/Nikodem5/dsh-web-terminal) at `52771d4` · **Status:** all three tasks have run: 1 ([results](004-small-tweak-vs-baseline.md)), 2 ([results](005-refactoring-vs-baseline.md)) and 3 ([results](006-parallel-feature-vs-baseline.md))
 
 Experiments 001 to 003 had no baseline: nobody built the same feature with one agent alone. These three tasks fix that. They differ in size and in how much can be built at once.
 
