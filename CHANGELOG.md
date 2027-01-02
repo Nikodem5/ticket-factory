@@ -7,6 +7,7 @@ Changes that users will notice. The format follows [Keep a Changelog](https://ke
 ### Added
 
 - `/factory`: plan a feature with an agent, then let others write tests, build and review it
+- A plan checker looks for gaps in the plan before you approve it. You can skip it
 - Glossary of the words this project uses
 
 ### Fixed
