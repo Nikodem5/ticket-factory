@@ -5,7 +5,7 @@
 
 Turns an idea into a reviewed pull request. You answer questions and approve a plan. Then a team of coding agents writes tests, builds the tickets and reviews them, each role with its own model, while a script decides every step. It needs Node.js 24 and has no dependencies.
 
-**Status:** early. Tried live in [T3 Code](https://t3.codes) on one toy project and one real feature. The other harnesses are only tested with scripted agents. See [what is tested](#tried-so-far).
+**Status:** early. Tried live in [T3 Code](https://t3.codes) on one toy project and one real feature, and in parts in experiments with agents started by hand. The other harnesses are only tested with scripted agents. See [what is tested](#tried-so-far).
 
 ## Quickstart
 
@@ -131,8 +131,20 @@ Costs are list prices. Most of the models ran on subscriptions.
 | | Tested |
 |---|---|
 | Planner's handover, issues, test writing, coding, reviews, merging, the pull request | live |
-| Parallel coders | live, on the toy project only |
-| Plan check, fix rounds, tickets that don't fit together, stopping for the user | with scripted agents only |
+| Parallel coders | live, on the toy project and in [006](docs/experiments/006-parallel-feature-vs-baseline.md) |
+| Plan check | live, in 004 to 006 |
+| Fix rounds | live, in 006 and [008](docs/experiments/008-live-fix-rounds-and-recovery.md) |
+| Failing feature tests, `stuck` and `retry` | live, in 008, one run each with mistakes put in on purpose |
+| A second fix round for the same ticket, stopping after two, a successful `accept` | with scripted agents only |
+| Merge conflicts | not tested |
+
+In 004 to 008 the agents were started by hand, without the dispatcher.
+
+[Experiments 004 to 008](docs/experiments/README.md#what-004-to-008-say-together) compare the factory with one agent, and look at its parts:
+
+- **It hasn't paid off yet.** On a small change, a refactoring and a feature with four tickets (004 to 006), one agent was faster and cheaper each time, and passed the same hidden checks.
+- **Recovery works, with gaps.** All three runs of 008 ended with a correct feature, but one needed a locked test corrected by hand, because `retry` can't do that.
+- **Read the scores of 004, 006 and 007 with care.** Claude Code's Agent tool copied the brief of the experiment into almost all of their agents, so they weren't blind. [008 found this](docs/experiments/008-live-fix-rounds-and-recovery.md#limits). 005 and the final runs of 008 aren't affected.
 
 ## Documentation
 

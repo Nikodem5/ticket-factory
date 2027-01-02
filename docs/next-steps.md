@@ -4,7 +4,28 @@ What could come after 0.2.0. Nothing here is built or promised, and the order wi
 
 ## First: measure what is there
 
-The plan checker, the other harnesses and the fix rounds have only run with scripted agents. Real runs with them come before new features, because their numbers decide which ideas below are worth it.
+The harnesses other than T3 Code have only run with scripted agents. Real runs with them come before new features, because their numbers decide which ideas below are worth it.
+
+## Found in experiments 004 to 008
+
+Each comes from a real run, and none is built yet. Most rest on one run, and the agents of 004, 006 and 007 [weren't blind](experiments/008-live-fix-rounds-and-recovery.md#limits).
+
+**Faster runs**
+
+- **Drop the throwaway solution and the broken versions from `factory-tests`.** In [007](experiments/007-test-writer-ablation.md) they changed no test, and trying the broken versions took 40% of the time. Instead, check helpers and expected values against code that already exists. Measure it on a feature with a page before relying on it there.
+- **Run the full `verify` less often.** In [004](experiments/004-small-tweak-vs-baseline.md), six full runs for one ticket took about six of 15 minutes. Skip the reviewer's run first, and let the merge do the full one.
+
+**Recovery**, all from [008](experiments/008-live-fix-rounds-and-recovery.md#weak-points-found-in-the-factory)
+
+1. Let `retry` replace a locked test that the user says is wrong.
+2. Record the commit in `stuck`, so that the code isn't lost and `accept` can work.
+3. Keep the user's decision with the ticket, so that it survives later fix rounds.
+4. Keep the tests of all tickets locked in the `feature` ticket.
+5. Give the `feature` ticket the texts of all tickets, so that its coder and reviewer know the rules.
+6. Offer `accept` in the `STOPPED` text only when there is code.
+7. Create `reports/` before `begin` prints a path in it.
+
+008 also lists an eighth, harmless one: the skills name `AGENTS.md` and `GLOSSARY.md` even if a project doesn't have them.
 
 ## Light and full mode
 
@@ -49,6 +70,6 @@ These are for the `cli` harness, where no app shows what happens.
 ## Showing it
 
 - A 30-second video or GIF of one run, from the idea to the pull request.
-- A chart that compares the factory with one large model that builds the same feature alone. That baseline is still missing, so nothing here claims that the factory is cheaper.
+- A chart that compares the factory with one large model that builds the same feature alone. In [004 to 006](experiments/README.md#what-004-to-008-say-together) the single model was faster and cheaper each time, so the chart needs a task where the factory could win: one too large or too vague for one agent.
 
 [Suggest something else](https://github.com/Nikodem5/ticket-factory/issues/new/choose).
