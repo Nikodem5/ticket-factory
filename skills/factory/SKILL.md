@@ -27,7 +27,7 @@ My recommendation: <answer, and why in one sentence>
 - Start with what the user sees: behavior, edge cases, errors, what is out of scope. Then the structure of the code.
 - Test every rule with a concrete example. Ask especially about two things sharing a name, and about one thing disappearing while another takes its place.
 - **Structure is the user's decision.** Show two or three options with a picture of each: `html_render` if you have that tool, otherwise a Mermaid diagram. Say what gets easier and harder with each.
-- When a word is unclear or used for two things, propose one word and its meaning. When the user's words don't match the code or `GLOSSARY.md`, say so.
+- When a word is unclear or used for two things, propose one word and its meaning. When the user's words don't match the code or `GLOSSARY.md` (if it exists), say so.
 - Record a decision for `docs/adr/` only if it is hard to reverse, surprising to a later reader, and had real alternatives.
 
 You are finished asking when nothing is left that a coder would have to guess.

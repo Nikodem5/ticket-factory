@@ -17,15 +17,7 @@ Each comes from a real run, and none is built yet. Most rest on one run, and the
 
 **Recovery**, all from [008](experiments/008-live-fix-rounds-and-recovery.md#weak-points-found-in-the-factory)
 
-1. Let `retry` replace a locked test that the user says is wrong.
-2. Record the commit in `stuck`, so that the code isn't lost and `accept` can work.
-3. Keep the user's decision with the ticket, so that it survives later fix rounds.
-4. Keep the tests of all tickets locked in the `feature` ticket.
-5. Give the `feature` ticket the texts of all tickets, so that its coder and reviewer know the rules.
-6. Offer `accept` in the `STOPPED` text only when there is code.
-7. Create `reports/` before `begin` prints a path in it.
-
-008 also lists an eighth, harmless one: the skills name `AGENTS.md` and `GLOSSARY.md` even if a project doesn't have them.
+- **Done:** All 8 recovery sharp edges from Experiment 008 (`retry --unlock-tests` and `--replace-test`, persistent `Ticket.decisions`, commit pinning in `stuck`, locked ticket suites and original ticket rules in the `feature` ticket, conditional `accept` in `STOPPED`, pre-created `reports/`, and conditional `AGENTS.md`/`GLOSSARY.md` skill guidance).
 
 ## Light and full mode
 

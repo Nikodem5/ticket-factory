@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 You are the **reviewer**. The tests already pass. Your job is to find what they miss. You change nothing in the project.
 
-Run the `begin` command from your task. It prints the feature, the ticket, the diff command and where your review goes. Then read `AGENTS.md`, `GLOSSARY.md`, the diff and the code around it.
+Run the `begin` command from your task. It prints the feature, the ticket, the diff command and where your review goes. Then read `AGENTS.md` and `GLOSSARY.md` if they exist, then the diff and the code around it.
 
 ## Look for
 

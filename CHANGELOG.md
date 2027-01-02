@@ -8,6 +8,16 @@ Changes that users will notice. The format follows [Keep a Changelog](https://ke
 
 - Usage guide ([`docs/guide.md`](docs/guide.md)) grounded in Experiments 001–008, covering when to use the factory by feature complexity, ticket sizing, `quickVerify` vs. `verify`, optional `plan-check` and harnesses
 - Optional `quickVerify` field in `plan.json` for fast targeted checks (e.g. typecheck or lint) that run on coder submissions and per-ticket merges
+- `retry --unlock-tests` and `retry --replace-test <file>=<path>` so a user can unlock or swap a wrong locked test when retrying a stopped ticket
+- Persistent `Ticket.decisions` shown under `# User decisions` to every subsequent coder and reviewer across fix rounds
+
+### Fixed
+
+- `stuck` now pins and records a clean new commit on the ticket so work isn't lost and `accept` works when the user approves it
+- Synthetic `feature` ticket now keeps all merged tickets' test suites locked and includes every original ticket's spec and user decisions
+- `STOPPED` output now offers `accept` only when a stopped ticket has submitted/recorded code, and mentions `--unlock-tests` / `--replace-test` for stopped tickets
+- Pre-create the `reports/` directory in `start` and `begin` (for `review` and `plan-check` jobs) before the first reviewer runs
+- Made `AGENTS.md` and `GLOSSARY.md` instructions explicitly conditional (`if they exist`) across all skills
 
 ### Changed
 

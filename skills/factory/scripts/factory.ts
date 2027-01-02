@@ -107,6 +107,7 @@ function start(run: Run) {
       git(project, "branch", "-D", branch);
       throw new Problem(`"${failed.c}" fails before any change was made:\n${tail(failed.output)}`);
     }
+    mkdirSync(run.path("reports"), { recursive: true });
     run.begin({ project, harness: h.name, branch, plan, tests: "waiting", startedAt: new Date().toISOString(),
       ...(existsSync(run.path("created")) && { createdAt: run.text("created") }),
       tickets: plan.tickets.map((t) => ({ ...t, state: "waiting", rounds: 0, failures: 0, suites: [t.key] })) });
@@ -294,8 +295,9 @@ function finish(run: Run) {
       const existing = s.tickets.find((t) => t.key === "feature");
       if (existing) fix(s, existing, problem);
       else {
+        const suites = [...new Set([...s.tickets.filter((t) => t.state === "merged").flatMap((t) => t.suites), "feature"])];
         s.tickets.push({ key: "feature", title, files: [...new Set(s.plan.tickets.flatMap((t) => t.files))],
-          blockedBy: [], state: "coding", rounds: 0, failures: 0, suites: ["feature"], problem });
+          blockedBy: [], state: "coding", rounds: 0, failures: 0, suites, problem });
         addJob(s, "code", "feature");
       }
     });
@@ -371,11 +373,14 @@ function next(run: Run): string {
     return `WAIT. End your turn. When one of these agents ends, run its command:\n\n${running.map((j) => `- ${j.id} (task ${j.taskId ?? "unknown"}): ${command("finished", run.id, j.id)}`).join("\n")}`;
   }
   const stopped = [...(state.tests === "stopped" ? [{ key: "tests", why: state.testsWhy }] : []), ...state.tickets.filter((t) => t.state === "stopped")];
+  const hasStoppedTicket = state.tickets.some((t) => t.state === "stopped");
+  const hasStoppedCode = stopped.some((t) => "sha" in t && Boolean(t.sha));
   return [
     "STOPPED. The user has to decide. Tell them what stopped and why, then wait for their answer.",
     ...stopped.map((t) => `### ${t.key}\n\n${t.why}`),
     `To try again with the user's answer: ${command("retry", run.id, "<key>", '"<answer>"')}`,
-    `To merge a ticket as it is, when the user says the review is wrong: ${command("accept", run.id, "<key>")}`,
+    ...(hasStoppedTicket ? [`If a locked test is wrong and the coder should fix it: ${command("retry", run.id, "<key>", "--unlock-tests", '"<answer>"')} (or \`--replace-test <file>=<path>\` to swap in an approved test)`] : []),
+    ...(hasStoppedCode ? [`To merge a ticket as it is, when the user says the review is wrong: ${command("accept", run.id, "<key>")}`] : []),
     summary(run),
   ].join("\n\n");
 }
@@ -391,15 +396,49 @@ function started(run: Run, id: string | undefined, taskId: string | undefined) {
   return left.length > 0 ? `Recorded. Still to start from your list: ${left.join(", ")}` : next(run);
 }
 
-function retry(run: Run, key: string | undefined, answer: string) {
+function retry(run: Run, args: string[]) {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      "unlock-tests": { type: "boolean", default: false },
+      "replace-test": { type: "string", multiple: true, default: [] },
+    },
+  });
+  const [key, ...answerParts] = positionals;
+  const answer = answerParts.join(" ").trim();
+  if (!key) throw new Problem("Give the key of the stopped ticket.");
+  if (!answer) throw new Problem("Give the user's answer.");
+  const unlockTests = values["unlock-tests"];
+  const replaceTests = values["replace-test"];
   run.update((state) => {
     if (key === "tests" && state.tests === "stopped") {
+      if (unlockTests || replaceTests.length > 0) throw new Problem("--unlock-tests and --replace-test apply to a ticket, not to tests.");
       state.tests = "writing";
       state.testsWhy = `The user says: ${answer}`;
       return addJob(state, "tests");
     }
     const t = ticketOf(state, key);
     if (t.state !== "stopped") throw new Problem(`Ticket ${key} is not stopped.`);
+    for (const spec of replaceTests) {
+      const eq = spec.indexOf("=");
+      if (eq <= 0 || eq === spec.length - 1) throw new Problem(`Invalid --replace-test "${spec}". Expected <suite-file>=<local-path>.`);
+      const suiteFile = spec.slice(0, eq).replaceAll("\\", "/");
+      const localPath = resolve(spec.slice(eq + 1));
+      if (!existsSync(localPath)) throw new Problem(`Replacement test file not found: ${localPath}`);
+      const suiteName = t.suites.find((name) => run.suite(name).includes(suiteFile));
+      if (!suiteName) throw new Problem(`No locked suite for ticket ${t.key} contains "${suiteFile}".`);
+      const dest = run.path("suites", suiteName, suiteFile);
+      mkdirSync(dirname(dest), { recursive: true });
+      copyFileSync(localPath, dest);
+    }
+    if (unlockTests) {
+      const unlockedFiles = [...new Set(t.suites.flatMap((name) => run.suite(name)))];
+      t.unlockedSuites = [...new Set([...(t.unlockedSuites ?? []), ...t.suites])];
+      t.files = [...new Set([...t.files, ...unlockedFiles])];
+      t.suites = [];
+    }
+    t.decisions = [...(t.decisions ?? []), answer];
     Object.assign(t, { state: "coding", rounds: 0, failures: 0, problem: `${t.why}\n\nThe user decided: ${answer}` });
     addJob(state, "code", t.key);
   });
@@ -506,8 +545,16 @@ function copySuite(run: Run, name: string, cwd: string): string[] {
   return files;
 }
 
-function ticketText(run: Run, state: State, t: Ticket) {
-  if (t.key === "feature") return t.title;
+function ticketText(run: Run, state: State, t: Ticket): string {
+  if (t.key === "feature") {
+    const originals = state.tickets.filter((x) => x.key !== "feature");
+    const sections = originals.map((x) => {
+      const body = ticketText(run, state, x);
+      const decisions = x.decisions?.length ? `\n\n### User decisions\n\n${x.decisions.map((d) => `- ${d}`).join("\n")}` : "";
+      return `## Ticket ${x.key}: ${x.title}\n\n${body}${decisions}`;
+    });
+    return [t.title, ...sections].join("\n\n");
+  }
   if (!t.issue) return run.text("plan", `${t.key}.md`);
   return tool("gh", ["issue", "view", String(t.issue), "--json", "body", "--jq", ".body"], state.project);
 }
@@ -524,6 +571,7 @@ function openPlanCheck(run: Run, id: string | undefined) {
 function beginPlanCheck(run: Run, id: string | undefined): string {
   const { job, cwd } = openPlanCheck(run, id);
   const plan = run.loadPlan();
+  mkdirSync(run.path("reports"), { recursive: true });
   if (!job.startedAt) {
     if (git(cwd, "status", "--porcelain", "--untracked-files=no")) throw new Problem("Your worktree has uncommitted changes. Nobody should have worked here yet.");
     git(cwd, "switch", "--quiet", "--detach", job.sha!);
@@ -565,12 +613,21 @@ function begin(run: Run, id: string | undefined): string {
   const cwd = agentFolder(run, state);
   const t = job.ticket ? ticketOf(state, job.ticket) : undefined;
   const locked = t && job.role === "code" ? t.suites : [];
+  if (job.role === "review") mkdirSync(run.path("reports"), { recursive: true });
   if (!job.startedAt) {
     if (git(cwd, "status", "--porcelain", "--untracked-files=no")) throw new Problem("Your worktree has uncommitted changes. Nobody should have worked here yet.");
     git(cwd, "switch", "--quiet", "--detach", t?.sha ?? state.branch);
     const files = locked.flatMap((name) => copySuite(run, name, cwd));
-    if (files.length > 0) {
-      git(cwd, "add", "--force", "--", ...files);
+    const unlockedFiles = (t && job.role === "code" ? (t.unlockedSuites ?? []) : []).flatMap((name) =>
+      run.suite(name).filter((file) => !existsSync(join(cwd, file))).map((file) => {
+        mkdirSync(dirname(join(cwd, file)), { recursive: true });
+        copyFileSync(run.path("suites", name, file), join(cwd, file));
+        return file;
+      }),
+    );
+    const added = [...new Set([...files, ...unlockedFiles])];
+    if (added.length > 0) {
+      git(cwd, "add", "--force", "--", ...added);
       if (git(cwd, "diff", "--cached", "--name-only")) git(cwd, "commit", "--quiet", "-m", `Add tests for: ${t!.title}`);
     }
     if (state.plan.setup) {
@@ -595,14 +652,19 @@ function begin(run: Run, id: string | undefined): string {
       `# Where the tests go\n\nWrite each file under its folder, with the path it will have in the project. Use new file names only.\n\n${list([...state.tickets.map((x) => `${run.path("suites", x.key)}/`), `${run.path("suites", "feature")}/`])}\n\nThe last folder is for tests of the whole feature. Coders don't see it.`,
       ...(state.testsWhy ? [`# From the last attempt\n\n${state.testsWhy}`] : []), commands, handIn].join("\n\n");
   }
+  const decisions = t!.decisions?.length ? [`# User decisions\n\n${t!.decisions.map((d) => `- ${d}`).join("\n")}`] : [];
   const ticket = `# Your ticket: ${t!.title}\n\n${ticketText(run, state, t!)}`;
   if (job.role === "code") {
-    return [feature, ticket, ...(t!.problem ? [`# Solve this now\n\n${t!.problem}`] : []),
-      `# Files\n\nYou may change:\n\n${list(t!.files)}\n\nThese tests are locked. Make them pass without editing them:\n\n${list(locked.flatMap((name) => run.suite(name)))}`,
+    const lockedFiles = locked.flatMap((name) => run.suite(name));
+    const lockNote = lockedFiles.length > 0
+      ? `These tests are locked. Make them pass without editing them:\n\n${list(lockedFiles)}`
+      : "No tests are locked for this ticket; unlocked tests may be edited to match the ticket and user decisions.";
+    return [feature, ticket, ...decisions, ...(t!.problem ? [`# Solve this now\n\n${t!.problem}`] : []),
+      `# Files\n\nYou may change:\n\n${list(t!.files)}\n\n${lockNote}`,
       commands, handIn].join("\n\n");
   }
   const base = git(cwd, "merge-base", state.branch, t!.sha!);
-  return [feature, ticket, `# What to review\n\n\`git diff ${base.slice(0, 10)} HEAD\``,
+  return [feature, ticket, ...decisions, `# What to review\n\n\`git diff ${base.slice(0, 10)} HEAD\``,
     ...(t!.problem ? [`# What this version had to fix\n\n${t!.problem}`] : []),
     `# Where your review goes\n\n- Report: \`${run.path("reports", `${job.id}.md`)}\`\n- Proofs, under the path they will have in the project: \`${run.path("suites", job.id)}/\``,
     commands, handIn].join("\n\n");
@@ -665,8 +727,12 @@ function submitCode(run: Run, state: State, job: Job, cwd: string): Partial<Job>
 
   const failure = quickVerify(state, cwd);
   if (failure) throw new Problem(failure);
-  const tests = sh(testCommand(state, [...names]), cwd);
-  if (!tests.ok) throw new Problem(`The locked tests fail:\n${tail(tests.output)}`);
+  const unlockedExisting = (t.unlockedSuites ?? []).flatMap((name) => run.suite(name)).filter((file) => existsSync(join(cwd, file)));
+  const testFiles = [...new Set([...names, ...unlockedExisting])];
+  if (testFiles.length > 0) {
+    const tests = sh(testCommand(state, testFiles), cwd);
+    if (!tests.ok) throw new Problem(`${names.size > 0 ? "The locked tests fail" : "The ticket tests fail"}:\n${tail(tests.output)}`);
+  }
   git(cwd, "update-ref", `refs/factory/${run.id.split("/")[1]}/${t.key}`, sha); // keeps the commit when the worktree is deleted
   return { sha };
 }
@@ -687,7 +753,27 @@ function submitReview(run: Run, state: State, job: Job, cwd: string): Partial<Jo
 
 function stuck(run: Run, id: string | undefined, why: string) {
   if (!why) throw new Problem("Say why.");
-  run.update((state) => { Object.assign(agentJob(state, id), { state: "submitted", stuck: why, submittedAt: new Date().toISOString() }); });
+  let committedSha: string | undefined;
+  const state = run.read();
+  const job = agentJob(state, id);
+  if (job.role === "code" && job.sha && job.ticket) {
+    try {
+      const cwd = agentFolder(run, state);
+      const dirtyTracked = git(cwd, "diff", "HEAD", "--name-only");
+      const sha = git(cwd, "rev-parse", "HEAD");
+      if (!dirtyTracked && sha !== job.sha && git(cwd, "merge-base", job.sha, sha) === job.sha) {
+        git(cwd, "update-ref", `refs/factory/${run.id.split("/")[1]}/${job.ticket}`, sha);
+        committedSha = sha;
+      }
+    } catch {
+      // Allow stuck to succeed even when not in a worktree or without a new commit.
+    }
+  }
+  run.update((s) => {
+    const j = agentJob(s, id);
+    Object.assign(j, { state: "submitted", stuck: why, submittedAt: new Date().toISOString(), ...(committedSha && { sha: committedSha }) });
+    if (committedSha && j.ticket) ticketOf(s, j.ticket).sha = committedSha;
+  });
   return "Noted. The user will decide. End your turn with a short report.";
 }
 
@@ -696,7 +782,7 @@ function stuck(run: Run, id: string | undefined, why: string) {
 const HELP = `Usage: node factory.ts <command>
 
 Planner:    new <name> | check <run> | plan-check <run> | start <run>
-Dispatcher: next <run> | started <run> <job> <taskId> | finished <run> <job> [--tokens <n>] [--cost-usd <n>] | retry <run> <key> "<answer>" | accept <run> <key>
+Dispatcher: next <run> | started <run> <job> <taskId> | finished <run> <job> [--tokens <n>] [--cost-usd <n>] | retry <run> <key> [--unlock-tests] [--replace-test <file>=<path>] "<answer>" | accept <run> <key>
 Agents:     begin <run> <job> | submit <run> <job> | stuck <run> <job> "<why>"
 No agent:   run <run> [--dry-run] | exec <run> <job>   (starts agents as processes, for the cli harness)
 Anyone:     status <run> (or summary)   (progress, time and cost as markdown tables)
@@ -735,7 +821,7 @@ function main([name, id, ...rest]: string[]): string | Promise<string> {
     case "next": return next(run);
     case "started": return started(run, rest[0], rest[1]);
     case "finished": return finished(run, rest[0], usageFrom(rest.slice(1)));
-    case "retry": return retry(run, rest[0], rest.slice(1).join(" "));
+    case "retry": return retry(run, rest);
     case "accept": return accept(run, rest[0]);
     case "run":
       if (rest.some((option) => option !== "--dry-run")) return HELP;
