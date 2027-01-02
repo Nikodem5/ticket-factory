@@ -57,10 +57,10 @@ _Avoid_: provider, platform, runner
 **Feature tests**: Tests for the whole feature. Coders don't see them until all tickets are merged.
 _Avoid_: hidden tests, epic tests
 
-**Check**: The project's own commands, the locked tests and the file limits. A script decides whether it passes.
+**Check**: The project's `quickVerify` commands (if set) and locked tests during ticket work, the full `verify` commands at start and end, and the file limits. A script decides whether it passes.
 _Avoid_: verification, validation
 
-**Plan check**: A plan checker reads the plan and the project, and reports findings. Happens before the user's approval and can be skipped. `plan-check` starts it, while `check` only looks at the form of the plan.
+**Plan check**: An optional step where a plan checker reads the plan and the project, and reports findings. Happens before the user's approval when the spec is tricky or multi-ticket. `plan-check` starts it, while `check` only looks at the form of the plan.
 _Avoid_: plan review
 
 **Finding**: A rule in the plan that is missing, unclear or contradictory, or would give the user a wrong result. Needs an example, not a proof, because there is no code yet.

@@ -17,7 +17,7 @@ Run the `begin` command from your task. It prints the feature, your ticket, the 
 3. Reuse what the project already has. Follow its style and words.
 4. Add your own tests for cases the locked tests miss, in files you may change.
 5. Commit in your worktree. The message says what changed and why. Don't add lines about AI tools or co-authors. Don't push.
-6. Run `submit`. Fix what it reports and run it again until it prints `ACCEPTED`.
+6. Run `submit`. It checks file limits, runs `quickVerify` (if configured) and your locked tests. Fix what it reports and run it again until it prints `ACCEPTED`. The full `verify` suite runs once at the end on the feature branch, so run it yourself if your change could affect other parts of the project or if you are fixing a `feature` ticket.
 
 ## If there is something to solve
 

@@ -76,10 +76,10 @@ export function lab(t: TestContext) {
     write(runDir, { [`reports/${job}.md`]: report });
     write(join(runDir, "suites", job), proofs);
   };
-  const plan = (tickets: Plan["tickets"], suites: Record<string, string>) => {
+  const plan = (tickets: Plan["tickets"], suites: Record<string, string>, overrides: Partial<Plan> = {}) => {
     assert.ok(factory(project, "new", "sums").ok);
     write(join(runDir, "plan"), {
-      "plan.json": JSON.stringify({ title: "Sums", base: "main", github: false, setup: null, verify: ["node --test"], test: "node --test {files}", tickets }),
+      "plan.json": JSON.stringify({ title: "Sums", base: "main", github: false, setup: null, verify: ["node --test"], test: "node --test {files}", ...overrides, tickets }),
       "feature.md": "Add sums.",
       ...Object.fromEntries(tickets.map((x) => [`${x.key}.md`, `Build ${x.key}.`])),
     });

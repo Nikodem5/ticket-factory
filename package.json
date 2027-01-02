@@ -10,7 +10,7 @@
   "keywords": ["coding-agents", "ai-agents", "multi-agent", "agent-skills", "orchestration", "code-review", "pull-requests", "claude-code", "gemini", "deepseek", "t3-code", "cli"],
   "type": "module",
   "bin": { "ticket-factory": "bin/ticket-factory.mjs" },
-  "files": ["bin/", "skills/", "README.md", "LICENSE", "CHANGELOG.md", "GLOSSARY.md", "THIRD_PARTY_NOTICES.md", "docs/design.md", "docs/next-steps.md"],
+  "files": ["bin/", "skills/", "README.md", "LICENSE", "CHANGELOG.md", "GLOSSARY.md", "THIRD_PARTY_NOTICES.md", "docs/design.md", "docs/guide.md", "docs/next-steps.md"],
   "engines": { "node": ">=24" },
   "scripts": {
     "check": "tsc",
