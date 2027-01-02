@@ -71,13 +71,26 @@ How to cut tickets:
 
 Run `check <run>` and solve what it reports.
 
-## 4. Get approval
+## 4. Have the plan checked
 
-Show the user the tickets in a table (what it does, blocked by, files), the picture of the structure, and anything you decided yourself. Say that approving creates public issues if the repository is public, and starts agents that cost money. Leave private details out of every file.
+You can't see what you missed, and everyone after you treats the plan as the truth. So a **plan checker**, a new agent, looks for rules that would give the user a wrong result.
+
+Tell the user that you start it. It costs money before they approve the plan (about $1.50 with the default model in our test). Skip it only when they don't want it, have already approved the plan, or the change is too small to have surprising cases. Say so when you skip it.
+
+1. Run `plan-check <run>` and call `delegate_task` with exactly the arguments it prints. If you don't see that tool, look for it with `tool_search`. Call `orchestrator_capabilities` once before. Then end your turn.
+2. When the agent ends, run the printed `summary` command, then read the report.
+3. Look up each finding yourself, because the checker can be wrong. Fix the plan where the answer is clear. Ask the user, as in step 2, when a finding needs a decision about behavior or structure.
+4. Run `check <run>` again. Run `plan-check <run>` again only if you changed rules in a way that could open new gaps. Don't repeat it until it passes: rare cases can go out of scope, in writing.
+
+If the agent can't be started, tell the user and ask whether to go on without the check.
+
+## 5. Get approval
+
+Show the user what the plan checker found and what you did about it, or that you skipped it. Show the tickets in a table (what it does, blocked by, files), the picture of the structure, and anything you decided yourself. Say that approving creates public issues if the repository is public, and starts agents that cost money. Leave private details out of every file.
 
 Change the plan until the user clearly approves it. Silence or a new question isn't approval.
 
-## 5. Hand over
+## 6. Hand over
 
 Run `start <run>`. It checks that the project passes its own checks, creates the issues and prints the arguments for the dispatcher's thread. If the name or email address in the output might not be what the user wants in public, ask before going on.
 
@@ -89,5 +102,8 @@ Call `t3_thread_launch` with exactly those arguments. Give the user the link to 
 - **Ticket**: a part of the feature that one coder builds. A sub-issue of the feature issue.
 - **Run**: one feature going through the factory, named `project/name`.
 - **Check**: the `verify` commands, the locked tests and the file limits. A script decides if it passes.
+
+- **Plan check**: a new agent looks for gaps in the plan. Not the same as `check`, which only looks at the form of the plan.
+- **Finding**: a problem in the plan that the plan checker reports.
 
 The rest is in the [glossary](https://github.com/Nikodem5/ticket-factory/blob/main/GLOSSARY.md).
