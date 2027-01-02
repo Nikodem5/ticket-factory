@@ -6,6 +6,7 @@ Why the factory is built the way it is. How to use it is in the [README](../READ
 
 - **A script decides, not an agent.** In [experiment 001](experiments/001-one-ticket.md) a large model looked after one coder, and that cost about 90 times more than the coder. Here the dispatcher is a cheap model that starts what the script names.
 - **Every role starts fresh.** A model rereads its whole conversation with every call, so the long planning chat ends with the plan. Later agents get only what they need, as files.
+- **Another agent checks the plan before you approve it.** Everyone after the planner treats the plan as the truth, so a wrong rule goes through every later check. In [experiment 003](experiments/003-plan-checker.md) a new Opus agent found the known gap in all three runs, for about $1.50 each. Cheaper models missed it. The plan checker only reports: the planner fixes the plan, and you decide. The script makes sure that it changes nothing in the project, and that each finding names a rule. You can skip it, and `start` and the summary show whether it ran.
 - **Tests come first, from someone else.** A coder who writes the tests repeats their own misunderstandings in them.
 - **Coders see their ticket tests but not the feature tests.** They can fix failures themselves, and something independent is still left at the end.
 - **A bug needs a proof.** It stops reviews from going around in circles over opinions, and the proof stays in the project as a test.
@@ -26,7 +27,8 @@ More coders help only when more than three tickets are ready at the same time. M
 
 ## Known weaknesses
 
-- **No agent checks the plan.** The test writer, coders and reviewers all treat a ticket as the truth. In [experiment 002](experiments/002-first-real-feature.md) wrong rules went through every check. [Experiment 003](experiments/003-plan-checker.md) tested an agent for this, but it isn't built in.
+- **The plan check is tested on one plan only.** The test writer, coders and reviewers all treat a ticket as the truth, and in [experiment 002](experiments/002-first-real-feature.md) wrong rules went through every check. [Experiment 003](experiments/003-plan-checker.md) shows that a plan checker finds such rules, but not yet that fewer bugs are left at the end of a run.
+- **The plan can change after its check.** The script doesn't ask for a new one. The planner decides if that is worth the money.
 - **Tests are the biggest cost.** In the same run the test writer took 40% of the money. It writes a throwaway solution to try its tests on, so the feature is written twice.
 - **Reviews of small tickets are expensive.** In the toy run, reviewing about 40 lines cost $0.50, mostly for the agent's starting prompt and not for the code. In experiment 002 a small ticket cost as much to review as a large one. So prefer fewer, larger tickets. One big ticket can be cheaper than three small ones.
 - **Parallel coders repeat each other.** In the toy run two of them wrote the same helper. Shared code belongs in the foundation ticket.

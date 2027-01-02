@@ -31,6 +31,9 @@ A role is what an agent does. A model is what it runs on. Each role has a list o
 **Planner**: Asks the user questions, settles the structure and writes the plan. Talks to the user.
 _Avoid_: ticket creator, architect
 
+**Plan checker**: Looks for gaps in the plan before the user approves it. Never the agent that wrote the plan.
+_Avoid_: plan reviewer, critic
+
 **Dispatcher**: Starts the agents that the script names. Decides nothing.
 _Avoid_: orchestrator, mediator, manager
 
@@ -54,11 +57,17 @@ _Avoid_: hidden tests, epic tests
 **Check**: The project's own commands, the locked tests and the file limits. A script decides whether it passes.
 _Avoid_: verification, validation
 
+**Plan check**: A plan checker reads the plan and the project, and reports findings. Happens before the user's approval and can be skipped. `plan-check` starts it, while `check` only looks at the form of the plan.
+_Avoid_: plan review
+
+**Finding**: A rule in the plan that is missing, unclear or contradictory, or would give the user a wrong result. Needs an example, not a proof, because there is no code yet.
+_Avoid_: issue (the GitHub kind), bug
+
 **Bug**: Behavior that contradicts the ticket or the feature, or breaks what worked before. Counts only with a proof.
 
 **Proof**: A test that fails because of a bug. The next coder has to make it pass.
 
-**Note**: Anything from a review that isn't a proven bug. Doesn't hold up a ticket.
+**Note**: Anything from a review that isn't a proven bug, or from a plan check that isn't a finding. Doesn't hold up a ticket.
 _Avoid_: finding, comment
 
 **Fix round**: A coder gets a ticket back with something to solve. A ticket has at most two.
